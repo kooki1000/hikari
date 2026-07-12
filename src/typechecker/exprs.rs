@@ -873,6 +873,16 @@ impl super::TypeChecker {
                         }
                         Ok(*val_ty)
                     }
+                    HikariType::String => {
+                        let index_ty = self.infer_value_expr(index, span)?;
+                        if index_ty != HikariType::Int {
+                            return Err(TypeError::IndexNotInt {
+                                got: index_ty,
+                                span,
+                            });
+                        }
+                        Ok(HikariType::String)
+                    }
                     other => Err(TypeError::NotIndexable { got: other, span }),
                 }
             }

@@ -403,6 +403,45 @@ fn test_typecheck_index_assign_type_mismatch() {
     ));
 }
 
+// ── 27b: string indexing ─────────────────────────────────────────────
+
+#[test]
+fn test_typecheck_string_index_infers_string() {
+    // ｓ【０】 on a 文字列-typed variable must itself be 文字列 (there is no
+    // char type — char-based indexing yields a single-character string).
+    let ast = parse("文字列 ｓ ＝ 「あいう」；文字列 文字 ＝ ｓ【０】；");
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_string_index_not_int() {
+    let ast = parse("文字列 ｓ ＝ 「あいう」；返す ｓ【「あ」】；");
+    let err = TypeChecker::new().check(&ast).unwrap_err();
+    assert!(matches!(
+        err,
+        TypeError::IndexNotInt {
+            got: HikariType::String,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn test_typecheck_string_index_assign_rejected() {
+    // Strings are a plain Value type with no mutation operation (unlike
+    // Array/Map's Rc<RefCell<..>> reference semantics), so index-assignment
+    // into a string must stay a compile-time error.
+    let ast = parse("文字列 ｓ ＝ 「あいう」；ｓ【０】＝ 「え」；");
+    let err = TypeChecker::new().check(&ast).unwrap_err();
+    assert!(matches!(
+        err,
+        TypeError::NotIndexable {
+            got: HikariType::String,
+            ..
+        }
+    ));
+}
+
 // ── 11b: multi-value 印刷 ─────────────────────────────────────────────
 
 #[test]
