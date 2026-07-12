@@ -180,17 +180,52 @@ fn test_typecheck_builtin_to_str_polymorphic() {
     assert!(TypeChecker::new().check(&ast).is_ok());
 }
 
+// 27c: 文字列化 was previously special-cased to only accept
+// Int/Float/Bool; it now accepts any non-無 value (String included), since
+// the VM's display_value is already exhaustive over every Value variant.
 #[test]
-fn test_typecheck_builtin_to_str_rejects_string_arg() {
+fn test_typecheck_builtin_to_str_accepts_string_arg() {
     let ast = parse("文字列 結果 ＝ 文字列化（「だめ」）；");
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_to_str_accepts_array() {
+    let src = "取り込む 「配列」；整数列 ａ ＝ 【１、２、３】；文字列 結果 ＝ 文字列化（ａ）；";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_to_str_accepts_record() {
+    let src = "型 点 ｛ 整数 ｘ； ｝点 ｐ ＝ 点 ｛ ｘ：１ ｝；文字列 結果 ＝ 文字列化（ｐ）；";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_to_str_accepts_map() {
+    let src = "取り込む 「辞書」；辞書＜文字列、整数＞ ｍ ＝ ｛「ｋ」：１｝；文字列 結果 ＝ 文字列化（ｍ）；";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_to_str_accepts_enum() {
+    let src = "構造 信号 ｛ 赤、 青 ｝信号 値 ＝ 赤（）；文字列 結果 ＝ 文字列化（値）；";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_to_str_rejects_void_call() {
+    // 文字列化（無-returning call） must still be rejected — this comes from
+    // infer_value_expr's pre-existing 無 rejection, not a 文字列化-specific
+    // check (the matches! guard on arg_ty was deleted entirely in 27c).
+    let src = "関数 何もしない（）ー＞ 無 ｛ 返す； ｝文字列 結果 ＝ 文字列化（何もしない（））；";
+    let ast = parse(src);
     let err = TypeChecker::new().check(&ast).unwrap_err();
-    assert!(matches!(
-        err,
-        TypeError::ArgTypeMismatch {
-            got: HikariType::String,
-            ..
-        }
-    ));
+    assert!(matches!(err, TypeError::VoidValueUsed { .. }));
 }
 
 #[test]
