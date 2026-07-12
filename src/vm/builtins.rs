@@ -858,6 +858,16 @@ pub(super) fn call_builtin(
             Some(Value::Bool(false)) => Err(RuntimeError::AssertionFailed),
             _ => Err(RuntimeError::TypeMismatch),
         },
+
+        // ── Phase 27a: numeric conversions ──────────────────────────────────────
+        BuiltinFn::IntToFloat => match args.pop() {
+            Some(Value::Int(n)) => Ok(Value::Float(n as f64)),
+            _ => Err(RuntimeError::TypeMismatch),
+        },
+        BuiltinFn::FloatToInt => match args.pop() {
+            Some(Value::Float(f)) => float_to_int(f),
+            _ => Err(RuntimeError::TypeMismatch),
+        },
     }
 }
 

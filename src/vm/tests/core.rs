@@ -240,11 +240,92 @@ fn test_vm_builtin_to_str_bool() {
     assert_eq!(result, Some(Value::Str("真".to_string())));
 }
 
+// ── 27c: 文字列化 over composite values (matches display_value/印刷) ──────────
+
+#[test]
+fn test_vm_builtin_to_str_array() {
+    let result = run("返す 文字列化（【１、２】）；");
+    assert_eq!(result, Some(Value::Str("【1、2】".to_string())));
+}
+
+#[test]
+fn test_vm_builtin_to_str_record() {
+    let src = "型 点 ｛ 整数 ｘ； ｝点 ｐ ＝ 点 ｛ ｘ：１ ｝；返す 文字列化（ｐ）；";
+    let result = run(src);
+    // Field names are stored as the raw (fullwidth) identifier text the
+    // lexer read from source — ｘ (U+FF58), not ASCII x.
+    assert_eq!(result, Some(Value::Str("｛ｘ：1｝".to_string())));
+}
+
+#[test]
+fn test_vm_builtin_to_str_map() {
+    let src =
+        "取り込む 「辞書」；辞書＜文字列、整数＞ ｍ ＝ ｛「ｋ」：４２｝；返す 文字列化（ｍ）；";
+    let result = run(src);
+    assert_eq!(result, Some(Value::Str("｛「ｋ」：42｝".to_string())));
+}
+
+#[test]
+fn test_vm_builtin_to_str_enum_no_payload() {
+    let src = "構造 信号 ｛ 赤、 青 ｝信号 値 ＝ 赤（）；返す 文字列化（値）；";
+    let result = run(src);
+    assert_eq!(result, Some(Value::Str("赤".to_string())));
+}
+
+#[test]
+fn test_vm_builtin_to_str_enum_with_payload() {
+    let src = "構造 結果 ｛ 成功（整数） ｝結果 値 ＝ 成功（１）；返す 文字列化（値）；";
+    let result = run(src);
+    assert_eq!(result, Some(Value::Str("成功（1）".to_string())));
+}
+
+#[test]
+fn test_vm_builtin_to_str_concat_motivating_case() {
+    // The motivating use case from roadmap 27c: build a formatted string
+    // containing a composite value via string concatenation.
+    let src = "取り込む 「配列」；整数列 ａ ＝ 【１、２、３】；返す 「配列：」 ＋ 文字列化（ａ）；";
+    let result = run(src);
+    assert_eq!(result, Some(Value::Str("配列：【1、2、3】".to_string())));
+}
+
 #[test]
 fn test_vm_builtin_parse_int_invalid_returns_error() {
     let ast = Parser::new(Lexer::new("返す 整数化（「abc」）；").tokenize())
         .parse()
         .unwrap();
+    let mut compiler = Compiler::new();
+    let script = compiler.compile(&ast).unwrap();
+    let result = Vm::with_chunks(compiler.constants, compiler.chunks, script).run();
+    assert!(matches!(result, Err(RuntimeError::InvalidConversion(_))));
+}
+
+#[test]
+fn test_vm_builtin_int_to_float() {
+    // No 取り込む needed — 小数値 is ungated, like 整数化/小数化/文字列化.
+    let result = run("返す 小数値（３）；");
+    assert_eq!(result, Some(Value::Float(3.0)));
+}
+
+#[test]
+fn test_vm_builtin_float_to_int_truncates_toward_zero() {
+    // Truncation, not floor/ceil/round: 3.9 → 3, not 4.
+    let result = run("返す 整数値（３．９）；");
+    assert_eq!(result, Some(Value::Int(3)));
+
+    // Truncate toward zero (not floor): -3.9 → -3, not -4.
+    let result = run("返す 整数値（ー３．９）；");
+    assert_eq!(result, Some(Value::Int(-3)));
+}
+
+#[test]
+fn test_vm_builtin_float_to_int_overflow_returns_error() {
+    // 10.0^400 overflows f64 to infinity, which float_to_int rejects as
+    // out-of-range for 整数 rather than panicking.
+    let ast = Parser::new(
+        Lexer::new("取り込む 「数学」；返す 整数値（累乗（１０．０、４００．０））；").tokenize(),
+    )
+    .parse()
+    .unwrap();
     let mut compiler = Compiler::new();
     let script = compiler.compile(&ast).unwrap();
     let result = Vm::with_chunks(compiler.constants, compiler.chunks, script).run();

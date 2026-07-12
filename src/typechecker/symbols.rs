@@ -34,8 +34,8 @@ pub(super) fn builtin_sig(name: &str) -> Option<FnSig> {
             return_ty: HikariType::Float,
             type_params: vec![],
         }),
-        // 文字列化's single param is polymorphic (Int|Float|Bool); the param
-        // type here is unused since Expr::Call checks it inline.
+        // 文字列化's single param accepts any non-無 value; the param type
+        // here is unused since Expr::Call checks it inline.
         "文字列化" => Some(FnSig {
             params: vec![HikariType::Int],
             return_ty: HikariType::String,
@@ -198,6 +198,17 @@ pub(super) fn builtin_sig(name: &str) -> Option<FnSig> {
         "確認" => Some(FnSig {
             params: vec![HikariType::Bool],
             return_ty: HikariType::Void,
+            type_params: vec![],
+        }),
+        // 27a: numeric conversions (ungated, like 整数化/小数化/文字列化)
+        "小数値" => Some(FnSig {
+            params: vec![HikariType::Int],
+            return_ty: HikariType::Float,
+            type_params: vec![],
+        }),
+        "整数値" => Some(FnSig {
+            params: vec![HikariType::Float],
+            return_ty: HikariType::Int,
             type_params: vec![],
         }),
         _ => None,

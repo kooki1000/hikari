@@ -36,6 +36,41 @@ fn test_vm_index_out_of_bounds_returns_error() {
 }
 
 #[test]
+fn test_vm_string_index_char_based_not_byte_based() {
+    // あ, い, う are each 3 bytes in UTF-8; a byte-based index would panic
+    // or produce garbage. Indexing must walk chars, matching 文字数.
+    let result = run("文字列 ｓ ＝ 「あいう」；返す ｓ【１】；");
+    assert_eq!(result, Some(Value::Str("い".to_string())));
+
+    let result = run("文字列 ｓ ＝ 「あいう」；返す ｓ【０】；");
+    assert_eq!(result, Some(Value::Str("あ".to_string())));
+
+    let result = run("文字列 ｓ ＝ 「あいう」；返す ｓ【２】；");
+    assert_eq!(result, Some(Value::Str("う".to_string())));
+}
+
+#[test]
+fn test_vm_string_index_out_of_bounds_returns_error() {
+    let ast = Parser::new(Lexer::new("文字列 ｓ ＝ 「あいう」；返す ｓ【５】；").tokenize())
+        .parse()
+        .unwrap();
+    let mut compiler = Compiler::new();
+    let script = compiler.compile(&ast).unwrap();
+    let result = Vm::with_chunks(compiler.constants, compiler.chunks, script).run();
+    assert_eq!(
+        result,
+        Err(RuntimeError::IndexOutOfBounds { index: 5, len: 3 })
+    );
+}
+
+#[test]
+fn test_vm_string_index_out_of_bounds_catchable_with_try_catch() {
+    let src = "文字列 ｓ ＝ 「あいう」；整数 結果 ＝ ０；試す ｛ 印刷（ｓ【５】）； ｝ 失敗 失敗内容 ｛ 結果 ＝ １； ｝返す 結果；";
+    let result = run(src);
+    assert_eq!(result, Some(Value::Int(1)));
+}
+
+#[test]
 fn test_vm_for_range_sums_to_ten() {
     // 繰り返す カウンタ ＝ ０ から ５ ならば ｛ 合計 ＝ 合計 ＋ カウンタ； ｝
     let src = "整数 合計 ＝ ０；繰り返す カウンタ ＝ ０ から ５ ならば ｛ 合計 ＝ 合計 ＋ カウンタ； ｝返す 合計；";

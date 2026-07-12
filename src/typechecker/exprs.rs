@@ -705,18 +705,10 @@ impl super::TypeChecker {
                         });
                     }
                     if name == "文字列化" {
-                        let arg_ty = self.infer_value_expr(&args[0], span)?;
-                        if !matches!(
-                            arg_ty,
-                            HikariType::Int | HikariType::Float | HikariType::Bool
-                        ) {
-                            return Err(TypeError::ArgTypeMismatch {
-                                name: name.clone(),
-                                param: HikariType::Int,
-                                got: arg_ty,
-                                span,
-                            });
-                        }
+                        // 文字列化 accepts any non-無 value (display_value in
+                        // the VM is exhaustive over Value); infer_value_expr
+                        // still validates args[0] and rejects 無 on its own.
+                        self.infer_value_expr(&args[0], span)?;
                     } else {
                         for (arg, param_ty) in args.iter().zip(sig.params.iter()) {
                             let arg_ty = self.infer_value_expr(arg, span)?;
@@ -872,6 +864,16 @@ impl super::TypeChecker {
                             });
                         }
                         Ok(*val_ty)
+                    }
+                    HikariType::String => {
+                        let index_ty = self.infer_value_expr(index, span)?;
+                        if index_ty != HikariType::Int {
+                            return Err(TypeError::IndexNotInt {
+                                got: index_ty,
+                                span,
+                            });
+                        }
+                        Ok(HikariType::String)
                     }
                     other => Err(TypeError::NotIndexable { got: other, span }),
                 }

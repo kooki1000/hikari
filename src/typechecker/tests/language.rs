@@ -180,17 +180,100 @@ fn test_typecheck_builtin_to_str_polymorphic() {
     assert!(TypeChecker::new().check(&ast).is_ok());
 }
 
+// 27c: 文字列化 was previously special-cased to only accept
+// Int/Float/Bool; it now accepts any non-無 value (String included), since
+// the VM's display_value is already exhaustive over every Value variant.
 #[test]
-fn test_typecheck_builtin_to_str_rejects_string_arg() {
+fn test_typecheck_builtin_to_str_accepts_string_arg() {
     let ast = parse("文字列 結果 ＝ 文字列化（「だめ」）；");
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_to_str_accepts_array() {
+    let src = "取り込む 「配列」；整数列 ａ ＝ 【１、２、３】；文字列 結果 ＝ 文字列化（ａ）；";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_to_str_accepts_record() {
+    let src = "型 点 ｛ 整数 ｘ； ｝点 ｐ ＝ 点 ｛ ｘ：１ ｝；文字列 結果 ＝ 文字列化（ｐ）；";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_to_str_accepts_map() {
+    let src = "取り込む 「辞書」；辞書＜文字列、整数＞ ｍ ＝ ｛「ｋ」：１｝；文字列 結果 ＝ 文字列化（ｍ）；";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_to_str_accepts_enum() {
+    let src = "構造 信号 ｛ 赤、 青 ｝信号 値 ＝ 赤（）；文字列 結果 ＝ 文字列化（値）；";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_to_str_rejects_void_call() {
+    // 文字列化（無-returning call） must still be rejected — this comes from
+    // infer_value_expr's pre-existing 無 rejection, not a 文字列化-specific
+    // check (the matches! guard on arg_ty was deleted entirely in 27c).
+    let src = "関数 何もしない（）ー＞ 無 ｛ 返す； ｝文字列 結果 ＝ 文字列化（何もしない（））；";
+    let ast = parse(src);
+    let err = TypeChecker::new().check(&ast).unwrap_err();
+    assert!(matches!(err, TypeError::VoidValueUsed { .. }));
+}
+
+#[test]
+fn test_typecheck_builtin_int_to_float() {
+    let ast = parse("小数 結果 ＝ 小数値（３）；");
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_int_to_float_rejects_float_arg() {
+    let ast = parse("小数 結果 ＝ 小数値（３．０）；");
     let err = TypeChecker::new().check(&ast).unwrap_err();
     assert!(matches!(
         err,
         TypeError::ArgTypeMismatch {
-            got: HikariType::String,
+            param: HikariType::Int,
+            got: HikariType::Float,
             ..
         }
     ));
+}
+
+#[test]
+fn test_typecheck_builtin_float_to_int() {
+    let ast = parse("整数 結果 ＝ 整数値（３．５）；");
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_float_to_int_rejects_int_arg() {
+    let ast = parse("整数 結果 ＝ 整数値（３）；");
+    let err = TypeChecker::new().check(&ast).unwrap_err();
+    assert!(matches!(
+        err,
+        TypeError::ArgTypeMismatch {
+            param: HikariType::Float,
+            got: HikariType::Int,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn test_typecheck_builtin_numeric_conversions_ungated() {
+    // No 取り込む required — these are Phase-2-style ungated builtins, unlike
+    // the 数学-module 切り捨て/切り上げ/四捨五入 rounding functions.
+    let ast = parse("小数 結果 ＝ 小数値（３）；整数 結果２ ＝ 整数値（３．５）；");
+    assert!(TypeChecker::new().check(&ast).is_ok());
 }
 
 #[test]
@@ -349,6 +432,45 @@ fn test_typecheck_index_assign_type_mismatch() {
         err,
         TypeError::ArrayElementTypeMismatch {
             expected: HikariType::Int,
+            got: HikariType::String,
+            ..
+        }
+    ));
+}
+
+// ── 27b: string indexing ─────────────────────────────────────────────
+
+#[test]
+fn test_typecheck_string_index_infers_string() {
+    // ｓ【０】 on a 文字列-typed variable must itself be 文字列 (there is no
+    // char type — char-based indexing yields a single-character string).
+    let ast = parse("文字列 ｓ ＝ 「あいう」；文字列 文字 ＝ ｓ【０】；");
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_string_index_not_int() {
+    let ast = parse("文字列 ｓ ＝ 「あいう」；返す ｓ【「あ」】；");
+    let err = TypeChecker::new().check(&ast).unwrap_err();
+    assert!(matches!(
+        err,
+        TypeError::IndexNotInt {
+            got: HikariType::String,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn test_typecheck_string_index_assign_rejected() {
+    // Strings are a plain Value type with no mutation operation (unlike
+    // Array/Map's Rc<RefCell<..>> reference semantics), so index-assignment
+    // into a string must stay a compile-time error.
+    let ast = parse("文字列 ｓ ＝ 「あいう」；ｓ【０】＝ 「え」；");
+    let err = TypeChecker::new().check(&ast).unwrap_err();
+    assert!(matches!(
+        err,
+        TypeError::NotIndexable {
             got: HikariType::String,
             ..
         }
