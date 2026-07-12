@@ -173,7 +173,8 @@ precedence by which a name is interpreted:
 3. **Generic builtin** (`generic_builtin_sig`) → unify args, instantiate result.
 4. **Hand-checked builtins** with non-parametric constraints: math numerics
    (`絶対値`/`平方根`/`最大`/`最小`/`累乗`/`余り`), float→int rounding,
-   `整列` (orderable), the `含む` String-vs-Map overload, `文字列化` (union).
+   `整列` (orderable), the `含む` String-vs-Map overload, `文字列化` (any
+   non-`無` value).
 5. **Monomorphic builtins** (`builtin_sig`).
 6. **Fn-typed local variable** called as a function.
 7. **User-declared function** (`fns`).
