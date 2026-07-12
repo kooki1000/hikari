@@ -755,38 +755,41 @@ Bug write-ups for Phase 26 live in [KNOWN_ISSUES.md](KNOWN_ISSUES.md) #7–#9.
 
 | Phase | Track | Theme | Status |
 |-------|-------|-------|--------|
-| ２６ | Short-term | Correctness — the three open soundness/modeling bugs | ⬜ Not started |
+| ２６ | Short-term | Correctness — the three open soundness/modeling bugs | ✅ **Done** |
 | ２７ | Short-term | Everyday ergonomics (conversions, string indexing, globals, stringify) | ⬜ Not started |
 | ２８ | Long-term | Real-world capability (dynamic `任意` type, JSON, networking, generics finish) | ⬜ Not started |
 | ２９ | Long-term | Ecosystem carry-over (expr spans, editor support, packaging) | ◻ Deferred from v3/v4 |
 
 ---
 
-## フェーズ２６ — 健全性の修正（Correctness） — SHORT TERM
+## フェーズ２６ — 健全性の修正（Correctness） — SHORT TERM ✅ DONE
 
 *All bug-shaped, no dependencies between them, ship first. Each maps to a
 KNOWN_ISSUES entry.*
 
-**26a. Reject (or support) non-`文字列` map keys.** `辞書＜整数、文字列＞` currently
-type-checks but traps at runtime because `Value::Map` keys on `String`. Either
-reject a non-`文字列` key type at `check_type_declared` with a dedicated
-`TypeError`, or generalize `Value::Map` to a hashable `Value` key.
+**26a. ✅ Reject non-`文字列` map keys.** `辞書＜整数、文字列＞` used to type-check
+but trap at runtime because `Value::Map` keys on `String`. `check_type_declared`
+([checker.rs](../src/typechecker/checker.rs)) now rejects a non-`文字列` key type
+at every annotation site with a new `TypeError::InvalidMapKeyType`.
 *(KNOWN_ISSUES #7 — soundness hole, highest priority.)*
 
-**26b. Recursive & forward-referenced records.** A record field cannot reference
-its own type (even through `省略可`), nor a sibling record declared later —
-blocking linked lists, trees, and graphs as records. Extend the checker's
-top-level pre-pass (which today registers only `FnDecl` signatures) to also
-register every `型`/`構造` name before checking bodies. *(KNOWN_ISSUES #8.)*
+**26b. ✅ Recursive & forward-referenced records.** A record field could not
+reference its own type (even through `省略可`), nor a sibling record declared
+later — blocking linked lists, trees, and graphs as records. The checker's
+top-level pre-pass (which previously registered only `FnDecl` signatures) now
+also registers every `型`/`構造` name before checking bodies
+(`pre_register_top_level` in [checker.rs](../src/typechecker/checker.rs)).
+*(KNOWN_ISSUES #8.)*
 
-**26c. Validate enum variant payload types.** `EnumDecl` never runs
-`check_type_declared` on payloads, so an undeclared payload type is silently
-accepted (and is the accidental reason recursive enums "work"). After 26b, add
-the same field-type validation `TypeDecl` already does. *(KNOWN_ISSUES #9.)*
+**26c. ✅ Validate enum variant payload types.** `EnumDecl` previously never ran
+`check_type_declared` on payloads, so an undeclared payload type was silently
+accepted (and was the accidental reason recursive enums "worked"). It now runs
+the same field-type validation `TypeDecl` already does, landed together with
+26b since both share the pre-registration root cause. *(KNOWN_ISSUES #9.)*
 
-**マイルストーン:** a linked list / binary tree can be defined as a record;
-`辞書` with a bad key type fails at compile time with a clear message; the fuzz
-suite and all tests stay green.
+**マイルストーン — met:** a linked list / binary tree can be defined as a record
+(verified end-to-end with a VM test); `辞書` with a bad key type fails at compile
+time with a clear message; the fuzz suite and all 654 tests stay green.
 
 ---
 

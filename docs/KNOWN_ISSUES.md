@@ -8,12 +8,11 @@ ordered by impact.
 Status legend: 🔴 open bug · 🟡 latent / hard-to-trigger · 🔵 known limitation
 (by design today, but surprising) · ✅ resolved (kept for history).
 
-**Current status:** issues #1–#6 (the first two reviews) are all **resolved** —
-they map to roadmap Phase 14/18/21a and are verified in the code. A separate
-review round also fixed three runtime bugs not listed here (`余り`/`経過` overflow
-panics and the empty-`総和` float-zero soundness hole, merged in PR #49). Issues
-**#7–#9** are **open**, surfaced by a third review (2026-07-12); they are the
-short-term correctness work in roadmap **Phase 26**.
+**Current status:** issues #1–#9 are all **resolved** — #1–#6 map to roadmap
+Phase 14/18/21a, and #7–#9 map to Phase 26 (fixed 2026-07-12, the same day they
+were filed). A separate review round also fixed three runtime bugs not listed
+here (`余り`/`経過` overflow panics and the empty-`総和` float-zero soundness hole,
+merged in PR #49).
 
 ---
 
@@ -235,11 +234,20 @@ This also removes the `整形 -i` data-loss as a side effect. Until it lands, tr
 
 ---
 
-## 7. 🔴 Non-`文字列` map key types type-check but crash at runtime
+## 7. ✅ Non-`文字列` map key types type-check but crash at runtime
 
-**Status:** 🔴 Open. **Severity:** High (soundness hole — the checker accepts a
-program the VM cannot run, violating the "checker proves what the compiler/VM
-assume" invariant in [ARCHITECTURE §1](ARCHITECTURE.md)).
+**Status:** ✅ Resolved (Phase 26a) — `check_type_declared`
+([checker.rs](../src/typechecker/checker.rs)) now rejects a non-`文字列` map key
+type at every annotation site (var decls, function params/return types, record
+fields, lambda params/return types) via a new
+`TypeError::InvalidMapKeyType` ([error.rs](../src/typechecker/error.rs)). Nested
+maps keep working (only the key type is constrained; the value type is
+unconstrained as before), and `辞書＜文字列、V＞` for any `V` is unaffected.
+Covered by 9 new tests in
+[typechecker/tests/maps.rs](../src/typechecker/tests/maps.rs). **Severity:** was
+High (soundness hole — the checker accepted a program the VM could not run,
+violating the "checker proves what the compiler/VM assume" invariant in
+[ARCHITECTURE §1](ARCHITECTURE.md)).
 
 A `辞書` declared with a non-`文字列` key type is accepted by the type checker,
 then traps on the first insert:
@@ -275,10 +283,22 @@ enforces it.
 
 ---
 
-## 8. 🔴 Record types cannot be recursive or forward-referenced
+## 8. ✅ Record types cannot be recursive or forward-referenced
 
-**Status:** 🔴 Open. **Severity:** High (blocks a whole class of data
-structures — linked lists, trees, and graphs modelled as records).
+**Status:** ✅ Resolved (Phase 26b) — `TypeChecker::check`/`check_all`
+([checker.rs](../src/typechecker/checker.rs)) now share a
+`pre_register_top_level` pass that registers every top-level `型`/`構造` name
+(placeholder field/variant list, correct `type_params`) before any statement
+body is checked — the same shape as the pre-existing `FnDecl` pre-pass. Field
+validation in the main `Stmt::TypeDecl` pass then sees self and forward-declared
+sibling names and overwrites the placeholder with the real field list. Covered
+by new tests in
+[typechecker/tests/records_enums.rs](../src/typechecker/tests/records_enums.rs)
+(self-reference, mutual forward-reference in both declaration orders) and a
+runtime end-to-end test building and traversing a 3-node linked list in
+[vm/tests/flow_records_maps.rs](../src/vm/tests/flow_records_maps.rs).
+**Severity:** was High (blocked a whole class of data structures — linked
+lists, trees, and graphs modelled as records).
 
 A record field whose type is the record itself (even wrapped in `省略可`) is
 rejected, because the record's name is not in scope while its own fields are
@@ -319,10 +339,21 @@ sees all sibling and self names.
 
 ---
 
-## 9. 🟡 Enum variant payload types are never validated
+## 9. ✅ Enum variant payload types are never validated
 
-**Status:** 🟡 Latent (soundness gap; also the accidental reason #8's enums
-"work"). **Severity:** Low-to-Medium.
+**Status:** ✅ Resolved (Phase 26c, landed together with #8 since they share a
+root cause) — `Stmt::EnumDecl`'s main-pass arm
+([checker.rs](../src/typechecker/checker.rs)) now brings `type_params` into
+scope (mirroring `TypeDecl`) and validates every variant payload type via
+`check_type_declared` (reusing `UndeclaredType` for a bad payload), while still
+pre-registering the enum name in #8's pre-pass so legitimately self-referential
+payloads (`構造 木 ｛ 葉（整数）、枝（木、木） ｝`) keep type-checking. The
+existing `DuplicateEnumVariant` check and its error/span are unchanged.
+Covered by new tests in
+[typechecker/tests/records_enums.rs](../src/typechecker/tests/records_enums.rs)
+(undeclared payload type rejected; recursive-enum regression still passes).
+**Severity:** was Low-to-Medium (soundness gap; also the accidental reason #8's
+enums used to "work").
 
 An enum variant can carry a payload of an **undeclared** type without any
 compile-time error at the declaration site:
