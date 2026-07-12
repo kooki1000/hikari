@@ -200,6 +200,17 @@ pub(super) fn builtin_sig(name: &str) -> Option<FnSig> {
             return_ty: HikariType::Void,
             type_params: vec![],
         }),
+        // 27a: numeric conversions (ungated, like 整数化/小数化/文字列化)
+        "小数値" => Some(FnSig {
+            params: vec![HikariType::Int],
+            return_ty: HikariType::Float,
+            type_params: vec![],
+        }),
+        "整数値" => Some(FnSig {
+            params: vec![HikariType::Float],
+            return_ty: HikariType::Int,
+            type_params: vec![],
+        }),
         _ => None,
     }
 }

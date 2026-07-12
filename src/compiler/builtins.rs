@@ -95,6 +95,9 @@ pub enum BuiltinFn {
     Exit,                 // 終了 (整数) → 無
     // Phase 24b: assertions
     Assert, // 確認 (真偽) → 無 — raises RuntimeError::AssertionFailed on false
+    // Phase 27a: numeric conversions
+    IntToFloat, // 小数値 (整数) → 小数
+    FloatToInt, // 整数値 (小数) → 整数 — truncating cast toward zero
 }
 
 pub fn builtin_name(name: &str) -> Option<BuiltinFn> {
@@ -188,6 +191,9 @@ pub fn builtin_name(name: &str) -> Option<BuiltinFn> {
         "終了" => Some(BuiltinFn::Exit),
         // 24b
         "確認" => Some(BuiltinFn::Assert),
+        // 27a
+        "小数値" => Some(BuiltinFn::IntToFloat),
+        "整数値" => Some(BuiltinFn::FloatToInt),
         _ => None,
     }
 }

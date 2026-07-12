@@ -194,6 +194,54 @@ fn test_typecheck_builtin_to_str_rejects_string_arg() {
 }
 
 #[test]
+fn test_typecheck_builtin_int_to_float() {
+    let ast = parse("小数 結果 ＝ 小数値（３）；");
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_int_to_float_rejects_float_arg() {
+    let ast = parse("小数 結果 ＝ 小数値（３．０）；");
+    let err = TypeChecker::new().check(&ast).unwrap_err();
+    assert!(matches!(
+        err,
+        TypeError::ArgTypeMismatch {
+            param: HikariType::Int,
+            got: HikariType::Float,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn test_typecheck_builtin_float_to_int() {
+    let ast = parse("整数 結果 ＝ 整数値（３．５）；");
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_builtin_float_to_int_rejects_int_arg() {
+    let ast = parse("整数 結果 ＝ 整数値（３）；");
+    let err = TypeChecker::new().check(&ast).unwrap_err();
+    assert!(matches!(
+        err,
+        TypeError::ArgTypeMismatch {
+            param: HikariType::Float,
+            got: HikariType::Int,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn test_typecheck_builtin_numeric_conversions_ungated() {
+    // No 取り込む required — these are Phase-2-style ungated builtins, unlike
+    // the 数学-module 切り捨て/切り上げ/四捨五入 rounding functions.
+    let ast = parse("小数 結果 ＝ 小数値（３）；整数 結果２ ＝ 整数値（３．５）；");
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
 fn test_typecheck_reassignment_undeclared_variable() {
     let ast = parse("年齢 ＝ ２０；");
     let err = TypeChecker::new().check(&ast).unwrap_err();

@@ -252,6 +252,39 @@ fn test_vm_builtin_parse_int_invalid_returns_error() {
 }
 
 #[test]
+fn test_vm_builtin_int_to_float() {
+    // No 取り込む needed — 小数値 is ungated, like 整数化/小数化/文字列化.
+    let result = run("返す 小数値（３）；");
+    assert_eq!(result, Some(Value::Float(3.0)));
+}
+
+#[test]
+fn test_vm_builtin_float_to_int_truncates_toward_zero() {
+    // Truncation, not floor/ceil/round: 3.9 → 3, not 4.
+    let result = run("返す 整数値（３．９）；");
+    assert_eq!(result, Some(Value::Int(3)));
+
+    // Truncate toward zero (not floor): -3.9 → -3, not -4.
+    let result = run("返す 整数値（ー３．９）；");
+    assert_eq!(result, Some(Value::Int(-3)));
+}
+
+#[test]
+fn test_vm_builtin_float_to_int_overflow_returns_error() {
+    // 10.0^400 overflows f64 to infinity, which float_to_int rejects as
+    // out-of-range for 整数 rather than panicking.
+    let ast = Parser::new(
+        Lexer::new("取り込む 「数学」；返す 整数値（累乗（１０．０、４００．０））；").tokenize(),
+    )
+    .parse()
+    .unwrap();
+    let mut compiler = Compiler::new();
+    let script = compiler.compile(&ast).unwrap();
+    let result = Vm::with_chunks(compiler.constants, compiler.chunks, script).run();
+    assert!(matches!(result, Err(RuntimeError::InvalidConversion(_))));
+}
+
+#[test]
 fn test_vm_uninitialized_local_returns_error() {
     // A hand-built program that reads local slot 0 without ever storing
     // into it first; this can't be produced by the compiler from valid
