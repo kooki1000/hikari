@@ -122,6 +122,16 @@ impl TypeChecker {
             }
             HikariType::Map(k, v) => {
                 self.check_type_declared(k, span)?;
+                // Value::Map is a HashMap<String, Value> at runtime
+                // (src/compiler/value.rs) — a non-文字列 key type would
+                // type-check here but crash the VM on first insert, so
+                // reject it eagerly at the annotation site.
+                if **k != HikariType::String {
+                    return Err(TypeError::InvalidMapKeyType {
+                        got: (**k).clone(),
+                        span,
+                    });
+                }
                 self.check_type_declared(v, span)
             }
             HikariType::Array(inner) => self.check_type_declared(inner, span),

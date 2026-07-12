@@ -11,6 +11,7 @@ fn parse(src: &str) -> Vec<Stmt> {
 mod builtins;
 mod generics;
 mod language;
+mod maps;
 mod modules;
 mod records_enums;
 mod returns;

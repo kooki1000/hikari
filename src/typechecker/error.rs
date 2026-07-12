@@ -169,6 +169,14 @@ pub enum TypeError {
     NestedFunctionNotSupported {
         span: Span,
     },
+    // 辞書＜K、V＞ was declared/annotated with a key type K other than 文字列.
+    // Value::Map is a HashMap<String, Value> at runtime (src/compiler/value.rs),
+    // so any non-文字列 key type would type-check but crash on first insert;
+    // this is caught here instead, at the type-annotation site.
+    InvalidMapKeyType {
+        got: HikariType,
+        span: Span,
+    },
 }
 
 #[derive(Debug, PartialEq)]
@@ -212,6 +220,7 @@ impl TypeError {
             TypeError::QuestionOnNonResult { span, .. } => *span,
             TypeError::QuestionOutsideResultFn { span } => *span,
             TypeError::NestedFunctionNotSupported { span } => *span,
+            TypeError::InvalidMapKeyType { span, .. } => *span,
         }
     }
 }
@@ -402,6 +411,11 @@ impl std::fmt::Display for TypeError {
             TypeError::NestedFunctionNotSupported { .. } => write!(
                 f,
                 "関数の中に別の関数を定義することはサポートされていません。"
+            ),
+            TypeError::InvalidMapKeyType { got, .. } => write!(
+                f,
+                "辞書のキーの型が不正です: 「{}」ではなく「文字列」型である必要があります。",
+                hikari_type_japanese(got)
             ),
         }
     }
