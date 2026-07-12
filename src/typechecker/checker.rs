@@ -159,33 +159,75 @@ impl TypeChecker {
 
     pub fn check(&mut self, stmts: &[Stmt]) -> Result<(), TypeError> {
         self.float_sum_sites.clear();
-        // Pre-pass: register all top-level FnDecl signatures so that
-        // forward references and mutual recursion both type-check, and so
-        // that private-fn guards know about every module-private function
-        // before the first body is checked.
-        for stmt in stmts {
-            if let Stmt::FnDecl {
-                name,
-                type_params,
-                params,
-                return_ty,
-                is_public,
-                ..
-            } = stmt
-            {
-                let sig = super::symbols::FnSig {
-                    params: params.iter().map(|(t, _)| t.clone()).collect(),
-                    return_ty: return_ty.clone(),
-                    type_params: type_params.clone(),
-                };
-                self.fns.insert(name.clone(), sig);
-                if !is_public && name.contains('。') {
-                    self.private_fns.insert(name.clone());
-                }
-            }
-        }
+        self.pre_register_top_level(stmts);
         for stmt in stmts {
             self.check_stmt(stmt)?;
+        }
+        Ok(())
+    }
+
+    // Pre-pass shared by `check`/`check_all`: register all top-level FnDecl
+    // signatures (so forward references and mutual recursion both
+    // type-check, and so private-fn guards know about every module-private
+    // function before the first body is checked) and all top-level
+    // TypeDecl/EnumDecl *names* (with placeholder definitions) so that a
+    // record/enum field or variant payload can reference its own type or a
+    // not-yet-declared sibling type. The main pass overwrites each
+    // placeholder with the real definition once it validates the body.
+    fn pre_register_top_level(&mut self, stmts: &[Stmt]) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::FnDecl {
+                    name,
+                    type_params,
+                    params,
+                    return_ty,
+                    is_public,
+                    ..
+                } => {
+                    let sig = super::symbols::FnSig {
+                        params: params.iter().map(|(t, _)| t.clone()).collect(),
+                        return_ty: return_ty.clone(),
+                        type_params: type_params.clone(),
+                    };
+                    self.fns.insert(name.clone(), sig);
+                    if !is_public && name.contains('。') {
+                        self.private_fns.insert(name.clone());
+                    }
+                }
+                Stmt::TypeDecl {
+                    name, type_params, ..
+                } => {
+                    self.records
+                        .insert(name.clone(), (type_params.clone(), Vec::new()));
+                }
+                Stmt::EnumDecl { name, .. } => {
+                    self.enums.insert(name.clone(), Vec::new());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Shared by the EnumDecl arm of `check_stmt`: reject a duplicate variant
+    // name (across any enum checked so far) or a variant payload type that
+    // isn't declared. Runs with `type_params` already in scope in
+    // `self.type_var_names` so a generic/self-referential payload resolves.
+    fn check_enum_variants_declared(
+        &self,
+        variants: &[(String, Vec<HikariType>)],
+        span: Span,
+    ) -> Result<(), TypeError> {
+        for (variant_name, payload_types) in variants {
+            if self.variant_owner.contains_key(variant_name) {
+                return Err(TypeError::DuplicateEnumVariant {
+                    variant: variant_name.clone(),
+                    span,
+                });
+            }
+            for ty in payload_types {
+                self.check_type_declared(ty, span)?;
+            }
         }
         Ok(())
     }
@@ -196,28 +238,7 @@ impl TypeChecker {
     /// cascades. Returns the error list (empty = no errors).
     pub fn check_all(&mut self, stmts: &[Stmt]) -> Vec<TypeError> {
         self.float_sum_sites.clear();
-        // Same pre-pass as `check`.
-        for stmt in stmts {
-            if let Stmt::FnDecl {
-                name,
-                type_params,
-                params,
-                return_ty,
-                is_public,
-                ..
-            } = stmt
-            {
-                let sig = super::symbols::FnSig {
-                    params: params.iter().map(|(t, _)| t.clone()).collect(),
-                    return_ty: return_ty.clone(),
-                    type_params: type_params.clone(),
-                };
-                self.fns.insert(name.clone(), sig);
-                if !is_public && name.contains('。') {
-                    self.private_fns.insert(name.clone());
-                }
-            }
-        }
+        self.pre_register_top_level(stmts);
         let mut errors = Vec::new();
         for stmt in stmts {
             if let Err(e) = self.check_stmt(stmt) {
@@ -677,17 +698,24 @@ impl TypeChecker {
 
             Stmt::EnumDecl {
                 name,
+                type_params,
                 variants,
                 span,
-                ..
             } => {
+                // Bring type-var names into scope when validating payload
+                // types, mirroring TypeDecl below (needed for both generic
+                // payloads like Ａ/Ｂ and a self-referential payload, since
+                // the enum's own name is already registered in self.enums
+                // by the pre-pass).
+                let outer_type_var_names = std::mem::replace(
+                    &mut self.type_var_names,
+                    type_params.iter().cloned().collect(),
+                );
+                let validated = self.check_enum_variants_declared(variants, *span);
+                self.type_var_names = outer_type_var_names;
+                validated?;
+
                 for (variant_name, _) in variants {
-                    if self.variant_owner.contains_key(variant_name) {
-                        return Err(TypeError::DuplicateEnumVariant {
-                            variant: variant_name.clone(),
-                            span: *span,
-                        });
-                    }
                     self.variant_owner
                         .insert(variant_name.clone(), name.clone());
                 }
