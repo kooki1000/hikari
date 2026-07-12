@@ -756,7 +756,7 @@ Bug write-ups for Phase 26 live in [KNOWN_ISSUES.md](KNOWN_ISSUES.md) #7–#9.
 | Phase | Track | Theme | Status |
 |-------|-------|-------|--------|
 | ２６ | Short-term | Correctness — the three open soundness/modeling bugs | ✅ **Done** |
-| ２７ | Short-term | Everyday ergonomics (conversions, string indexing, globals, stringify) | ⬜ Not started |
+| ２７ | Short-term | Everyday ergonomics (conversions, string indexing, globals, stringify) | 🟡 In progress (27a/27b/27c done; 27d/27e remain) |
 | ２８ | Long-term | Real-world capability (dynamic `任意` type, JSON, networking, generics finish) | ⬜ Not started |
 | ２９ | Long-term | Ecosystem carry-over (expr spans, editor support, packaging) | ◻ Deferred from v3/v4 |
 
@@ -793,26 +793,34 @@ time with a clear message; the fuzz suite and all 654 tests stay green.
 
 ---
 
-## フェーズ２７ — 日常の使い勝手（Everyday Ergonomics） — SHORT TERM
+## フェーズ２７ — 日常の使い勝手（Everyday Ergonomics） — SHORT TERM 🟡 IN PROGRESS
 
 *Cheap `builtin_sig`/`call_builtin` (or small parser) additions with outsized
 payoff. Each is independently shippable.*
 
-**27a. Numeric conversions.** There is no `整数`→`小数` conversion and no implicit
-widening, so `１ ＋ ２．０` is rejected and the only float-cast is the round-trip
-`小数化（文字列化（３））`. Add `小数値（整数）→小数` and `整数値（小数）→整数`
-builtins (companions to the existing rounding functions); optionally allow
-implicit `整数`→`小数` widening in mixed arithmetic.
+**27a. ✅ Numeric conversions.** There was no `整数`→`小数` conversion and no
+implicit widening, so `１ ＋ ２．０` was rejected and the only float-cast was the
+round-trip `小数化（文字列化（３））`. Added `小数値（整数）→小数` and
+`整数値（小数）→整数` as ungated builtins (companions to the existing rounding
+functions) — `整数値` truncates toward zero (reusing the existing `float_to_int`
+helper) rather than rounding, matching a numeric cast rather than `切り捨て`/
+`四捨五入`. Implicit widening in mixed arithmetic was deliberately left out of
+scope (a broader change to `BinOp` type-checking).
 
-**27b. String indexing / character access.** Indexing a `文字列` (`ｓ【ｉ】`) is
-rejected; the i-th character is reachable only via `部分文字列（ｓ、ｉ、ｉ＋１）`.
-Define char-based string indexing returning a single-character `文字列` (there is
-no char type), consistent with `文字数`'s char-based length.
+**27b. ✅ String indexing / character access.** Indexing a `文字列` (`ｓ【ｉ】`) was
+rejected; the i-th character was reachable only via `部分文字列（ｓ、ｉ、ｉ＋１）`.
+Added char-based string indexing (`Expr::Index` in the checker,
+`Instruction::GetIndex` in the VM) returning a single-character `文字列` (there
+is no char type), consistent with `文字数`'s char-based length. Index-*assignment*
+into a string (`ｓ【０】＝…`) remains a compile-time `NotIndexable` error — strings
+stay immutable value types, unlike arrays/maps.
 
-**27c. Composite `文字列化`.** `文字列化` only accepts `整数`/`小数`/`真偽`, so a
-formatted string of an array/record/map can't be built (even though `印刷` can
-*display* one). Extend `文字列化` (or add a `表示化`/debug-format) over all
-`Value`s, reusing `display_value`.
+**27c. ✅ Composite `文字列化`.** `文字列化` previously only accepted
+`整数`/`小数`/`真偽`, so a formatted string of an array/record/map couldn't be
+built (even though `印刷` could *display* one). The type-checker's arg-type
+restriction was removed entirely — `文字列化` now accepts any non-`無` value
+(runtime already reused `display_value` generically for every `Value`, so no VM
+change was needed).
 
 **27d. Top-level constants visible inside functions.** Named-function bodies are
 isolated, so there is *no* way to share a constant across functions except
