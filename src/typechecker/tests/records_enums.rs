@@ -409,3 +409,54 @@ fn test_typecheck_nested_function_is_error() {
     let err = TypeChecker::new().check(&parse(src)).unwrap_err();
     assert!(matches!(err, TypeError::NestedFunctionNotSupported { .. }));
 }
+
+// ── 26: recursive/forward-referenced records, validated enum payloads
+//        (KNOWN_ISSUES #8 and #9) ────────────────────────────────────────
+
+#[test]
+fn test_typecheck_record_recursive_option_field() {
+    // A linked-list-shaped record: a field referencing 省略可＜Self＞.
+    let src = "型 節 ｛ 整数 値； 省略可＜節＞ 次； ｝";
+    assert!(TypeChecker::new().check(&parse(src)).is_ok());
+}
+
+#[test]
+fn test_typecheck_records_mutual_forward_reference_a_before_b() {
+    // Ａ references Ｂ, declared afterwards — must not fail as "Ｂ not yet declared".
+    let src = "型 Ａ ｛ Ｂ ｂ； ｝型 Ｂ ｛ 整数 ｎ； ｝";
+    assert!(TypeChecker::new().check(&parse(src)).is_ok());
+}
+
+#[test]
+fn test_typecheck_records_mutual_forward_reference_b_before_a() {
+    // Same pair, opposite declaration order — forward-reference is order-independent.
+    let src = "型 Ｂ ｛ 整数 ｎ； ｝型 Ａ ｛ Ｂ ｂ； ｝";
+    assert!(TypeChecker::new().check(&parse(src)).is_ok());
+}
+
+#[test]
+fn test_typecheck_record_field_of_truly_undeclared_type_still_errors() {
+    // The pre-pass placeholder for 節 itself must not mask a genuinely
+    // undeclared field type on some other name.
+    let src = "型 節 ｛ 存在しない型 値； ｝";
+    let err = TypeChecker::new().check(&parse(src)).unwrap_err();
+    assert!(matches!(err, TypeError::UndeclaredType(n, _) if n == "存在しない型"));
+}
+
+#[test]
+fn test_typecheck_enum_variant_undeclared_payload_type_is_error() {
+    // KNOWN_ISSUES #9: a variant payload of an undeclared type must now be
+    // rejected at the declaration site, not silently accepted.
+    let src = "構造 包み ｛ 中身（存在しない型） ｝";
+    let err = TypeChecker::new().check(&parse(src)).unwrap_err();
+    assert!(matches!(err, TypeError::UndeclaredType(n, _) if n == "存在しない型"));
+}
+
+#[test]
+fn test_typecheck_recursive_enum_tree_still_ok() {
+    // KNOWN_ISSUES #8: recursive enums must keep working once payload types
+    // are actually validated (they used to "work" only because EnumDecl
+    // skipped validation entirely).
+    let src = "構造 木 ｛ 葉（整数）、枝（木、木） ｝";
+    assert!(TypeChecker::new().check(&parse(src)).is_ok());
+}

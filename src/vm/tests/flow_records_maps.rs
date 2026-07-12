@@ -102,6 +102,33 @@ fn test_vm_record_with_array_field() {
     assert_eq!(run(src), Some(Value::Int(2)));
 }
 
+// ── 26: recursive records end-to-end (KNOWN_ISSUES #8/#9) ────────────
+
+#[test]
+fn test_vm_recursive_record_linked_list_sum() {
+    // A 3-node linked list built from a self-referential record
+    // (省略可＜節＞ 次), traversed to sum its values. This exercises the
+    // full checker → compiler → VM pipeline (run_typed), not just the
+    // checker: before the #8 fix, 型 節 ｛ ... 省略可＜節＞ 次； ｝ was
+    // rejected at typecheck time and this program could never reach the
+    // compiler/VM at all.
+    let src = "型 節 ｛ 整数 値； 省略可＜節＞ 次； ｝\
+               関数 空（）ー＞ 省略可＜節＞ ｛ 返す 無し（）； ｝\
+               節 三 ＝ 節 ｛ 値：３、次：空（） ｝；\
+               節 二 ＝ 節 ｛ 値：２、次：有る（三） ｝；\
+               節 一 ＝ 節 ｛ 値：１、次：有る（二） ｝；\
+               整数 合計 ＝ ０；\
+               省略可＜節＞ 現在 ＝ 有る（一）；\
+               間 真 ならば ｛\
+                 照合 現在 ｛\
+                   有る（ｎ） ならば ｛ 合計 ＝ 合計 ＋ ｎ：：値； 現在 ＝ ｎ：：次； ｝\
+                   無し（） ならば ｛ 抜ける； ｝\
+                 ｝\
+               ｝\
+               返す 合計；";
+    assert_eq!(run_typed(src), Some(Value::Int(6)));
+}
+
 // ── 9b: enums and pattern matching ──────────────────────────────────
 
 #[test]
