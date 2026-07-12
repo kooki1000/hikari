@@ -557,6 +557,21 @@ impl Vm {
                             .clone();
                         self.stack.push(val);
                     }
+                    Value::Str(s) => {
+                        let index = match index_val {
+                            Value::Int(i) => i,
+                            _ => return Err(RuntimeError::TypeMismatch),
+                        };
+                        let chars: Vec<char> = s.chars().collect();
+                        if index < 0 || index as usize >= chars.len() {
+                            return Err(RuntimeError::IndexOutOfBounds {
+                                index,
+                                len: chars.len(),
+                            });
+                        }
+                        self.stack
+                            .push(Value::Str(chars[index as usize].to_string()));
+                    }
                     _ => return Err(RuntimeError::TypeMismatch),
                 }
             }
