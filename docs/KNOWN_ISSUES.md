@@ -8,12 +8,12 @@ ordered by impact.
 Status legend: 🔴 open bug · 🟡 latent / hard-to-trigger · 🔵 known limitation
 (by design today, but surprising) · ✅ resolved (kept for history).
 
-**Current status:** issues #1–#5 (the first review) are all **resolved** — they
-map to roadmap Phase 14/18 and are verified in the code. Issue **#6** (formatter
-deletes comments) is the only one still **open**; its fix is planned (see roadmap
-Phase 21a). A separate second review also fixed three runtime bugs not listed
-here (`余り`/`経過` overflow panics and the empty-`総和` float-zero soundness hole,
-merged in PR #49).
+**Current status:** issues #1–#6 (the first two reviews) are all **resolved** —
+they map to roadmap Phase 14/18/21a and are verified in the code. A separate
+review round also fixed three runtime bugs not listed here (`余り`/`経過` overflow
+panics and the empty-`総和` float-zero soundness hole, merged in PR #49). Issues
+**#7–#9** are **open**, surfaced by a third review (2026-07-12); they are the
+short-term correctness work in roadmap **Phase 26**.
 
 ---
 
@@ -232,6 +232,115 @@ Scope decisions:
 
 This also removes the `整形 -i` data-loss as a side effect. Until it lands, treat
 `整形 -i` on comment-bearing files as destructive.
+
+---
+
+## 7. 🔴 Non-`文字列` map key types type-check but crash at runtime
+
+**Status:** 🔴 Open. **Severity:** High (soundness hole — the checker accepts a
+program the VM cannot run, violating the "checker proves what the compiler/VM
+assume" invariant in [ARCHITECTURE §1](ARCHITECTURE.md)).
+
+A `辞書` declared with a non-`文字列` key type is accepted by the type checker,
+then traps on the first insert:
+
+```
+辞書＜整数、文字列＞ ｍ ＝ ｛｝；
+ｍ【１】 ＝ 「あ」；
+```
+```
+エラー: 実行時エラー: 演算で扱う値の型が一致しません。
+  --> 2:1
+```
+
+`辞書＜真偽、整数＞` behaves the same way. Only `辞書＜文字列、…＞` actually works.
+
+**Root cause.** `Value::Map` is a `HashMap<String, Value>`
+([value.rs](../src/compiler/value.rs:18)), so map keys are always strings at
+runtime. But the checker's `HikariType::Map(k, v)` lets `k` be *any* type: the
+index/insert paths ([exprs.rs](../src/typechecker/exprs.rs:866),
+[checker.rs](../src/typechecker/checker.rs) `IndexAssign`) only check that the
+subscript type *equals the declared key type* `k` — they never constrain `k`
+itself to `文字列`. The README documents "keys must be `文字列`", but nothing
+enforces it.
+
+**Suggested fixes (pick per design intent):**
+- **Cheap / matches today's semantics:** reject a non-`文字列` map key type where
+  the type is validated (`check_type_declared` in
+  [checker.rs](../src/typechecker/checker.rs:110)) with a dedicated
+  `TypeError` (e.g. `InvalidMapKeyType`), so the error is a clear compile-time
+  diagnostic instead of a runtime type mismatch; or
+- **Fuller:** generalize `Value::Map` to key on a hashable `Value` (would unlock
+  `整数`/`真偽` keys, which the type syntax already implies).
+
+---
+
+## 8. 🔴 Record types cannot be recursive or forward-referenced
+
+**Status:** 🔴 Open. **Severity:** High (blocks a whole class of data
+structures — linked lists, trees, and graphs modelled as records).
+
+A record field whose type is the record itself (even wrapped in `省略可`) is
+rejected, because the record's name is not in scope while its own fields are
+checked:
+
+```
+型 節 ｛ 整数 値； 省略可＜節＞ 次； ｝
+```
+```
+エラー: 型「節」は宣言されていません。
+```
+
+The same failure hits two records that reference each other (order-independent):
+
+```
+型 Ａ ｛ Ｂ ｂ； ｝
+型 Ｂ ｛ 整数 ｎ； ｝   ＃ Ａ fails: Ｂ not yet declared
+```
+
+**Root cause.** [`TypeChecker::check`](../src/typechecker/checker.rs:160) does a
+pre-pass that registers **only top-level `FnDecl` signatures** (so functions get
+forward references and mutual recursion), but records/enums are *not*
+pre-registered. `Stmt::TypeDecl`
+([checker.rs](../src/typechecker/checker.rs:619)) then runs `check_type_declared`
+on each field type *before* `self.records.insert(name, …)`, so any field
+mentioning `name` (or a not-yet-declared sibling) fails `UndeclaredType`.
+
+**Note the asymmetry:** recursive **enums** *do* compile
+(`構造 木 ｛ 葉（整数）、枝（木、木） ｝`) — but only because `EnumDecl` never
+validates its payload types at all (see #9), not because recursion is properly
+supported. So today enums are the only way to build a tree, which is surprising.
+
+**Suggested fix.** Extend the pre-pass in `check`/`check_all` to register every
+top-level `TypeDecl`/`EnumDecl` **name** (with a placeholder field/variant list)
+before any body is checked, then fill in the definitions in the main pass — the
+same shape as the existing `FnDecl` pre-pass. Field/variant type validation then
+sees all sibling and self names.
+
+---
+
+## 9. 🟡 Enum variant payload types are never validated
+
+**Status:** 🟡 Latent (soundness gap; also the accidental reason #8's enums
+"work"). **Severity:** Low-to-Medium.
+
+An enum variant can carry a payload of an **undeclared** type without any
+compile-time error at the declaration site:
+
+```
+構造 包み ｛ 中身（存在しない型） ｝   ＃ accepted at declaration
+```
+
+**Root cause.** `Stmt::EnumDecl`
+([checker.rs](../src/typechecker/checker.rs:678)) inserts variants directly into
+`variant_owner`/`enums` and **never calls `check_type_declared`** on the payload
+types (contrast `TypeDecl`, which does — see #8). A bad payload type is only
+caught later, if and where the variant is constructed.
+
+**Suggested fix.** After the record/enum pre-registration in #8's fix, validate
+each variant payload type with `check_type_declared` in `EnumDecl`, mirroring
+`TypeDecl`'s field-type check. (Doing #8 first makes this safe for legitimately
+recursive enums.)
 
 ---
 
