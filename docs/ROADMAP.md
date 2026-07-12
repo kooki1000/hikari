@@ -736,3 +736,146 @@ string-heavy or call-heavy programs dominate.
 4. **Phase 24** (ecosystem) is what makes Hikari adoptable by others; editor
    support (24a) and a test framework (24b) have the highest payoff.
 5. **Phase 25** (perf) stays last — correctness and ergonomics first.
+
+---
+
+# Hikari Roadmap v5 — Correctness now, real-world capability next
+
+Updated 2026-07-12. A third code review — this time exercising the *runtime*, not
+just reading the source — found that the language is far more complete than v2–v4
+suggest, but hit three concrete correctness bugs and a cluster of data-modeling /
+ergonomic walls that block non-trivial programs. v5 splits into a **short-term**
+track (soundness + everyday ergonomics; small, high-leverage, ship first) and a
+**long-term** track (the dynamic-type unlock and real-world I/O that separate "a
+language that works" from "a language you build real software in").
+
+Bug write-ups for Phase 26 live in [KNOWN_ISSUES.md](KNOWN_ISSUES.md) #7–#9.
+
+## Status (v5)
+
+| Phase | Track | Theme | Status |
+|-------|-------|-------|--------|
+| ２６ | Short-term | Correctness — the three open soundness/modeling bugs | ⬜ Not started |
+| ２７ | Short-term | Everyday ergonomics (conversions, string indexing, globals, stringify) | ⬜ Not started |
+| ２８ | Long-term | Real-world capability (dynamic `任意` type, JSON, networking, generics finish) | ⬜ Not started |
+| ２９ | Long-term | Ecosystem carry-over (expr spans, editor support, packaging) | ◻ Deferred from v3/v4 |
+
+---
+
+## フェーズ２６ — 健全性の修正（Correctness） — SHORT TERM
+
+*All bug-shaped, no dependencies between them, ship first. Each maps to a
+KNOWN_ISSUES entry.*
+
+**26a. Reject (or support) non-`文字列` map keys.** `辞書＜整数、文字列＞` currently
+type-checks but traps at runtime because `Value::Map` keys on `String`. Either
+reject a non-`文字列` key type at `check_type_declared` with a dedicated
+`TypeError`, or generalize `Value::Map` to a hashable `Value` key.
+*(KNOWN_ISSUES #7 — soundness hole, highest priority.)*
+
+**26b. Recursive & forward-referenced records.** A record field cannot reference
+its own type (even through `省略可`), nor a sibling record declared later —
+blocking linked lists, trees, and graphs as records. Extend the checker's
+top-level pre-pass (which today registers only `FnDecl` signatures) to also
+register every `型`/`構造` name before checking bodies. *(KNOWN_ISSUES #8.)*
+
+**26c. Validate enum variant payload types.** `EnumDecl` never runs
+`check_type_declared` on payloads, so an undeclared payload type is silently
+accepted (and is the accidental reason recursive enums "work"). After 26b, add
+the same field-type validation `TypeDecl` already does. *(KNOWN_ISSUES #9.)*
+
+**マイルストーン:** a linked list / binary tree can be defined as a record;
+`辞書` with a bad key type fails at compile time with a clear message; the fuzz
+suite and all tests stay green.
+
+---
+
+## フェーズ２７ — 日常の使い勝手（Everyday Ergonomics） — SHORT TERM
+
+*Cheap `builtin_sig`/`call_builtin` (or small parser) additions with outsized
+payoff. Each is independently shippable.*
+
+**27a. Numeric conversions.** There is no `整数`→`小数` conversion and no implicit
+widening, so `１ ＋ ２．０` is rejected and the only float-cast is the round-trip
+`小数化（文字列化（３））`. Add `小数値（整数）→小数` and `整数値（小数）→整数`
+builtins (companions to the existing rounding functions); optionally allow
+implicit `整数`→`小数` widening in mixed arithmetic.
+
+**27b. String indexing / character access.** Indexing a `文字列` (`ｓ【ｉ】`) is
+rejected; the i-th character is reachable only via `部分文字列（ｓ、ｉ、ｉ＋１）`.
+Define char-based string indexing returning a single-character `文字列` (there is
+no char type), consistent with `文字数`'s char-based length.
+
+**27c. Composite `文字列化`.** `文字列化` only accepts `整数`/`小数`/`真偽`, so a
+formatted string of an array/record/map can't be built (even though `印刷` can
+*display* one). Extend `文字列化` (or add a `表示化`/debug-format) over all
+`Value`s, reusing `display_value`.
+
+**27d. Top-level constants visible inside functions.** Named-function bodies are
+isolated, so there is *no* way to share a constant across functions except
+passing it as an argument on every call. Add a read-only top-level binding
+namespace (e.g. `定数 名前 ＝ …；`) that function bodies may read (but not
+mutate), threaded as a global environment distinct from the isolated call frame.
+
+**27e. Expression-form conditionals (optional).** Control flow is statement-only,
+so `整数 ｘ ＝ もし … ならば … 違えば …；` isn't expressible. Consider an
+expression form of `もし`/`照合` (or a dedicated conditional-expression) to remove
+a common source of boilerplate temporaries.
+
+---
+
+## フェーズ２８ — 実世界での実用性（Real-World Capability） — LONG TERM
+
+*The strategic investments. Ordered by leverage; 28a unblocks the most.*
+
+**28a. A dynamic `任意` value type.** The single biggest unlock. A statically
+"any" type (checked at boundaries) enables **JSON** (v3 17f / v4 23a, currently
+blocked exactly on this), heterogeneous containers, and generic serialization.
+Needs a `Value::Dynamic`/tagged representation and runtime type queries; pairs
+with `照合` for safe destructuring.
+
+**28b. Finish generic record/enum instantiation.** Declarations already parse
+(v4 22b) but use sites (`箱＜整数＞ ｘ ＝ …`) don't — `HikariType::Record(name)`
+must carry type arguments, and the parser must disambiguate `Ident ＜` as a
+generic annotation vs. a comparison. Completes the type system and enables `辞書`
+`項目一覧` (entries as `対＜K、V＞`).
+
+**28c. Networking & process control.** I/O today is files + std streams + env +
+time — you cannot open a socket, make an HTTP request, or spawn a process, so no
+servers or clients are possible. Add a `通信`/network module (and optionally
+process spawning) — the hard ceiling on "real software."
+
+**28d. Sets, tuples, iterators/ranges.** Carry-over from v4 22d/23b/23c: a
+`集合` set type, lightweight tuples (also needed for 28b's map entries), and
+lazy sequences/ranges as first-class values.
+
+**28e. Concurrency (exploratory).** No threads/async today. Lowest priority and
+largest design surface; sketch only after 28a–28c land.
+
+---
+
+## フェーズ２９ — 生態系の積み残し（Ecosystem Carry-over） — LONG TERM
+
+*Deferred repeatedly through v3/v4; still the gating items for outside adoption.*
+
+- **Expression-level spans (v3 19a / v4 21d).** Point diagnostics at the
+  offending sub-expression, not just the statement. Biggest diagnostic-quality
+  win; touches every AST node and the checker/compiler span checkpoints.
+- **Editor support (v3 19d / v4 24a).** Tree-sitter grammar + LSP shim.
+- **Package & dependency manifest (v4 24c).** Share code without copying `.hkr`
+  files.
+
+---
+
+## Sequencing summary (v5)
+
+1. **Phase 26** first — three real soundness/modeling bugs, no dependencies,
+   small diffs. 26a (map-key soundness) is the most urgent.
+2. **Phase 27** in parallel — each ergonomic fix is a self-contained builtin or
+   small parser change; 27a/27b/27c are near-trivial, 27d/27e are larger.
+3. **Phase 28a** (dynamic `任意`) is the long-term keystone — schedule it before
+   28b–28d, which lean on it (JSON) or complement it.
+4. **Phase 28c** (networking) is what a class of "real" programs actually needs;
+   pursue once the type/data story (26–28b) is solid.
+5. **Phase 29** (ecosystem) is ongoing adoption work — highest external payoff,
+   lowest internal urgency.
