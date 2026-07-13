@@ -110,6 +110,12 @@ impl super::TypeChecker {
                 if let Some(ty) = self.lookup_var(name) {
                     return Ok(ty);
                 }
+                // Then a top-level 定数 — readable from any function body,
+                // unlike a local (see global_consts's doc comment). A local
+                // of the same name (checked above) shadows it.
+                if let Some(ty) = self.global_consts.get(name).cloned() {
+                    return Ok(ty);
+                }
                 // a bare identifier that names a known function can
                 // be used as a first-class function value.
                 if let Some(sig) = self.fns.get(name).cloned() {

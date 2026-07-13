@@ -461,3 +461,54 @@ fn test_vm_question_operator_propagates_failure() {
                ｝";
     assert_eq!(run(src), Some(Value::Int(-1)));
 }
+
+// ── 27d: 定数 (top-level constants) ─────────────────────────────────────────
+
+#[test]
+fn test_vm_const_readable_inside_function_body() {
+    let src = "定数 整数 上限 ＝ １００；関数 倍（）ー＞ 整数 ｛ 返す 上限 ＊ ２； ｝返す 倍（）；";
+    assert_eq!(run_typed(src), Some(Value::Int(200)));
+}
+
+#[test]
+fn test_vm_const_forward_reference_from_earlier_function() {
+    // The function is declared (and its chunk compiled) before the 定数 it
+    // references appears in source; the global slot must still resolve.
+    let src = "関数 倍（）ー＞ 整数 ｛ 返す 上限 ＊ ２； ｝定数 整数 上限 ＝ １０；返す 倍（）；";
+    assert_eq!(run_typed(src), Some(Value::Int(20)));
+}
+
+#[test]
+fn test_vm_const_index_assign_mutates_shared_array() {
+    // Mutating the array a 定数 refers to must be visible both inside the
+    // function that mutated it and from top-level code afterward (reference
+    // semantics — the 定数 binding itself never changes, only its contents).
+    let src = "定数 整数列 リスト ＝ 【１、２、３】；\
+               関数 更新（）ー＞ 無 ｛ リスト【０】 ＝ ９９； ｝\
+               更新（）；\
+               返す リスト【０】；";
+    assert_eq!(run_typed(src), Some(Value::Int(99)));
+}
+
+#[test]
+fn test_vm_const_used_across_multiple_functions() {
+    let src = "定数 整数 基準 ＝ ５；\
+               関数 加算（整数 ｎ）ー＞ 整数 ｛ 返す ｎ ＋ 基準； ｝\
+               関数 減算（整数 ｎ）ー＞ 整数 ｛ 返す ｎ ー 基準； ｝\
+               返す 加算（１０） ＋ 減算（１０）；";
+    assert_eq!(run_typed(src), Some(Value::Int(20)));
+}
+
+#[test]
+fn test_vm_const_match_subject() {
+    let src = "構造 色 ｛ 赤（）、青（） ｝\
+               定数 色 現在 ＝ 赤（）；\
+               関数 説明（）ー＞ 整数 ｛\
+                 照合 現在 ｛\
+                   赤（） ならば ｛ 返す １； ｝\
+                   青（） ならば ｛ 返す ２； ｝\
+                 ｝\
+               ｝\
+               返す 説明（）；";
+    assert_eq!(run_typed(src), Some(Value::Int(1)));
+}

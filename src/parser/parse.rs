@@ -126,6 +126,7 @@ impl Parser {
             TokenKind::KwType => self.parse_type_decl(),
             TokenKind::KwEnum => self.parse_enum_decl(),
             TokenKind::KwMatch => self.parse_match(),
+            TokenKind::KwConst => self.parse_const_decl(),
             kind if is_type_token(&kind) => self.parse_var_decl(),
             TokenKind::Ident(_) if self.peek_next() == &TokenKind::LBracket => {
                 self.parse_index_assign()
@@ -331,8 +332,32 @@ impl Parser {
             ty,
             name,
             value,
+            is_const: false,
             span,
         })
+    }
+
+    // 定数 型 名前 ＝ 式； — a top-level read-only global. Parses exactly like a
+    // plain var-decl (reusing parse_var_decl) after consuming the leading
+    // keyword, then flips is_const and re-anchors the span at 定数 itself
+    // rather than the type keyword. Legality (top-level only) is a checker
+    // concern, not a parser one — 定数 is syntactically accepted anywhere a
+    // statement is, mirroring how a nested 関数 parses fine and is rejected
+    // later by the checker (NestedFunctionNotSupported).
+    fn parse_const_decl(&mut self) -> Result<Stmt, ParseError> {
+        let span = self.peek_span();
+        self.advance(); // consume 定数
+        let mut decl = self.parse_var_decl()?;
+        if let Stmt::VarDecl {
+            is_const,
+            span: inner_span,
+            ..
+        } = &mut decl
+        {
+            *is_const = true;
+            *inner_span = span;
+        }
+        Ok(decl)
     }
 
     fn parse_assign(&mut self) -> Result<Stmt, ParseError> {

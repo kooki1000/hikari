@@ -127,3 +127,27 @@ fn test_lint_clean_program_has_no_warnings() {
     let src = "整数 合計 ＝ ０；繰り返す ｉ ＝ ０ から ５ ならば ｛ 合計 ＝ 合計 ＋ ｉ； ｝印刷（合計）；";
     assert!(messages(src).is_empty());
 }
+
+// ── 27d: 定数 (top-level constants) ─────────────────────────────────────────
+
+#[test]
+fn test_lint_unused_const_is_warned() {
+    let msgs = messages("定数 整数 未使用 ＝ ５；印刷（１）；");
+    assert_eq!(msgs, vec!["未使用の変数「未使用」です。".to_string()]);
+}
+
+#[test]
+fn test_lint_const_used_only_inside_function_body_is_not_warned() {
+    // A single-pass, declaration-order scope walk would miss this (the
+    // function's body is visited before it sees the later 定数 declaration).
+    let src =
+        "関数 倍（）ー＞ 整数 ｛ 返す 上限 ＊ ２； ｝定数 整数 上限 ＝ １００；印刷（倍（））；";
+    assert!(messages(src).is_empty());
+}
+
+#[test]
+fn test_lint_const_used_after_declaration_is_not_warned() {
+    let src =
+        "定数 整数 上限 ＝ １００；関数 倍（）ー＞ 整数 ｛ 返す 上限 ＊ ２； ｝印刷（倍（））；";
+    assert!(messages(src).is_empty());
+}

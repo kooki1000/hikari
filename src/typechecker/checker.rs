@@ -63,6 +63,12 @@ pub struct TypeChecker {
     // merging. That is harmless unless one sums 整数 and the other 小数; a future
     // file-aware Span would close the gap entirely.
     pub(super) float_sum_sites: HashSet<Span>,
+    // Top-level 定数 name → declared type. Unlike `scopes` (reset to a fresh
+    // stack when entering a function body, per the function-isolation
+    // invariant), this persists for the whole check() call, so any function
+    // body can read a 定数 regardless of declaration order (pre-registered in
+    // pre_register_top_level, mirroring fns/records/enums).
+    pub(super) global_consts: HashMap<String, HikariType>,
 }
 
 impl TypeChecker {
@@ -80,6 +86,7 @@ impl TypeChecker {
             private_fns: HashSet::new(),
             current_fn_name: None,
             float_sum_sites: HashSet::new(),
+            global_consts: HashMap::new(),
         }
     }
 
@@ -214,9 +221,28 @@ impl TypeChecker {
                 Stmt::EnumDecl { name, .. } => {
                     self.enums.insert(name.clone(), Vec::new());
                 }
+                Stmt::VarDecl {
+                    name,
+                    ty,
+                    is_const: true,
+                    ..
+                } => {
+                    self.global_consts.insert(name.clone(), ty.clone());
+                }
                 _ => {}
             }
         }
+    }
+
+    // True while checking a statement that sits directly at the top level:
+    // not inside any function body (current_return_ty is only Some while a
+    // 関数 body is being checked) and not inside any nested block (every
+    // block body — もし／間／繰り返す／各／試す — pushes a scope via
+    // enter_scope, so scopes.len() > 1 there; the top-level script and a
+    // fresh function body both start at len 1, but current_return_ty tells
+    // them apart).
+    pub(super) fn at_top_level(&self) -> bool {
+        self.current_return_ty.is_none() && self.scopes.len() == 1
     }
 
     // Shared by the EnumDecl arm of `check_stmt`: reject a duplicate variant
@@ -264,8 +290,15 @@ impl TypeChecker {
                 ty,
                 name,
                 value,
+                is_const,
                 span,
             } => {
+                if *is_const && !self.at_top_level() {
+                    return Err(TypeError::ConstDeclNotAtTopLevel {
+                        name: name.clone(),
+                        span: *span,
+                    });
+                }
                 self.check_type_declared(ty, *span)?;
                 // Special case: an empty array literal 【】 is valid if the
                 // declared type is an Array — infer_expr cannot deduce element
@@ -279,7 +312,12 @@ impl TypeChecker {
                             span: *span,
                         });
                     }
-                    self.declare_var(name, ty.clone());
+                    // A 定数 is already registered into global_consts by the
+                    // pre-pass; only a plain (non-const) var-decl declares
+                    // into the current local scope.
+                    if !*is_const {
+                        self.declare_var(name, ty.clone());
+                    }
                     return Ok(());
                 }
                 // Special case: an empty map literal ｛｝ is valid if the declared
@@ -297,7 +335,9 @@ impl TypeChecker {
                             span: *span,
                         });
                     }
-                    self.declare_var(name, ty.clone());
+                    if !*is_const {
+                        self.declare_var(name, ty.clone());
+                    }
                     return Ok(());
                 }
                 let inferred = self.infer_value_expr(value, *span)?;
@@ -312,7 +352,9 @@ impl TypeChecker {
                         span: *span,
                     });
                 }
-                self.declare_var(name, ty.clone());
+                if !*is_const {
+                    self.declare_var(name, ty.clone());
+                }
                 Ok(())
             }
 
@@ -495,9 +537,18 @@ impl TypeChecker {
             }
 
             Stmt::Assign { name, value, span } => {
-                let declared = self
-                    .lookup_var(name)
-                    .ok_or_else(|| TypeError::UndeclaredVariable(name.clone(), *span))?;
+                // A local (e.g. a function param, or a local shadowing a
+                // 定数 of the same name) always wins over a global constant.
+                let declared = match self.lookup_var(name) {
+                    Some(ty) => ty,
+                    None if self.global_consts.contains_key(name) => {
+                        return Err(TypeError::AssignToConst {
+                            name: name.clone(),
+                            span: *span,
+                        });
+                    }
+                    None => return Err(TypeError::UndeclaredVariable(name.clone(), *span)),
+                };
                 let got = self.infer_value_expr(value, *span)?;
                 if got != declared {
                     return Err(TypeError::VarDeclMismatch {
@@ -516,9 +567,18 @@ impl TypeChecker {
                 value,
                 span,
             } => {
-                let var_ty = self
-                    .lookup_var(name)
-                    .ok_or_else(|| TypeError::UndeclaredVariable(name.clone(), *span))?;
+                // Mutating the contents an array/map 定数 refers to is allowed —
+                // only rebinding the 定数 name itself (Stmt::Assign) is
+                // rejected — so this falls back to global_consts like
+                // Expr::Ident does, unlike Stmt::Assign's AssignToConst check.
+                let var_ty = match self.lookup_var(name) {
+                    Some(ty) => ty,
+                    None => self
+                        .global_consts
+                        .get(name)
+                        .cloned()
+                        .ok_or_else(|| TypeError::UndeclaredVariable(name.clone(), *span))?,
+                };
                 match var_ty {
                     HikariType::Array(elem_ty) => {
                         let index_ty = self.infer_value_expr(index, *span)?;

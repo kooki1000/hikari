@@ -23,10 +23,11 @@ pub struct Compiler {
     // parallel to its returned Vec<Instruction>. The VM uses these to map a
     // runtime error in top-level code to its source line.
     pub script_spans: Vec<(usize, Span)>,
-    fn_index: HashMap<String, u16>, // function name → chunk index
-    synthetic_counter: u32,         // disambiguates ForEach's hidden locals
-    script_scopes: Scopes,          // persists slots across repeated compile() calls (REPL)
-    loop_targets: Vec<LoopTarget>,  // enclosing-loop patch points for 抜ける／続ける
+    fn_index: HashMap<String, u16>,     // function name → chunk index
+    global_index: HashMap<String, u16>, // 定数 name → global slot
+    synthetic_counter: u32,             // disambiguates ForEach's hidden locals
+    script_scopes: Scopes,              // persists slots across repeated compile() calls (REPL)
+    loop_targets: Vec<LoopTarget>,      // enclosing-loop patch points for 抜ける／続ける
     variant_enum: HashMap<String, String>, // variant name → owning enum name
     // First fixed-width-field overflow hit during this compile(), if any. The
     // emit_* methods stay infallible and record overflow here (emitting a
@@ -126,6 +127,7 @@ impl Compiler {
             chunks: Vec::new(),
             script_spans: Vec::new(),
             fn_index: HashMap::new(),
+            global_index: HashMap::new(),
             synthetic_counter: 0,
             script_scopes: Scopes::new(),
             loop_targets: Vec::new(),
@@ -155,20 +157,33 @@ impl Compiler {
     }
 
     pub fn compile(&mut self, stmts: &[Stmt]) -> Result<Vec<Instruction>, CompileError> {
-        // First pass: register all function names so forward calls resolve.
+        // First pass: register all function names so forward calls resolve,
+        // and every top-level 定数 name so a function body compiled below
+        // (regardless of declaration order) can resolve it to a global slot.
         for stmt in stmts {
-            if let Stmt::FnDecl { name, params, .. } = stmt {
-                // Reserve a chunk slot; the body is compiled below.
-                let idx = self.chunks.len() as u16;
-                self.fn_index.insert(name.clone(), idx);
-                let param_count =
-                    self.count_u8(params.len(), CompileError::TooManyArguments(params.len()));
-                self.chunks.push(Chunk {
-                    instructions: Rc::from([]),
-                    param_count,
-                    spans: Rc::from([]),
-                    name: Some(Rc::from(name.as_str())),
-                });
+            match stmt {
+                Stmt::FnDecl { name, params, .. } => {
+                    // Reserve a chunk slot; the body is compiled below.
+                    let idx = self.chunks.len() as u16;
+                    self.fn_index.insert(name.clone(), idx);
+                    let param_count =
+                        self.count_u8(params.len(), CompileError::TooManyArguments(params.len()));
+                    self.chunks.push(Chunk {
+                        instructions: Rc::from([]),
+                        param_count,
+                        spans: Rc::from([]),
+                        name: Some(Rc::from(name.as_str())),
+                    });
+                }
+                Stmt::VarDecl {
+                    name,
+                    is_const: true,
+                    ..
+                } if !self.global_index.contains_key(name) => {
+                    let slot = self.global_index.len() as u16;
+                    self.global_index.insert(name.clone(), slot);
+                }
+                _ => {}
             }
         }
 
@@ -282,10 +297,22 @@ impl Compiler {
         // (including its sub-expressions) maps back to this source span.
         spans.push((instrs.len(), Self::stmt_span(stmt)));
         match stmt {
-            Stmt::VarDecl { name, value, .. } => {
+            Stmt::VarDecl {
+                name,
+                value,
+                is_const,
+                ..
+            } => {
                 self.emit_expr(value, instrs, scopes);
-                let slot = scopes.declare(name);
-                instrs.push(Instruction::StoreLocal(slot));
+                if *is_const {
+                    // Pre-allocated by compile()'s first pass; a 定数's name
+                    // resolves only via global_index, never a local slot.
+                    let slot = self.global_index[name];
+                    instrs.push(Instruction::StoreGlobal(slot));
+                } else {
+                    let slot = scopes.declare(name);
+                    instrs.push(Instruction::StoreLocal(slot));
+                }
             }
             Stmt::FnDecl { .. } => {
                 // Nested fn decls are not yet supported; top-level ones are
@@ -404,10 +431,20 @@ impl Compiler {
             Stmt::IndexAssign {
                 name, index, value, ..
             } => {
-                let slot = scopes
-                    .lookup(name)
-                    .expect("declared name must resolve to a slot (guaranteed by typechecker)");
-                instrs.push(Instruction::LoadLocal(slot));
+                // Mutating the contents an array/map 定数 refers to is allowed
+                // (only rebinding the 定数 itself is rejected by the
+                // typechecker), so this must fall back to the global slot just
+                // like Expr::Ident does.
+                if let Some(slot) = scopes.lookup(name) {
+                    instrs.push(Instruction::LoadLocal(slot));
+                } else if let Some(&slot) = self.global_index.get(name.as_str()) {
+                    instrs.push(Instruction::LoadGlobal(slot));
+                } else {
+                    panic!(
+                        "declared name must resolve to a slot or global (guaranteed by typechecker): {}",
+                        name
+                    );
+                }
                 self.emit_expr(index, instrs, scopes);
                 self.emit_expr(value, instrs, scopes);
                 instrs.push(Instruction::SetIndex);
@@ -579,7 +616,19 @@ impl Compiler {
                 // Otherwise, emit the expression, store it in a synthetic local,
                 // and reload from there (generic fallback).
                 let subject_slot: u16 = if let Expr::Ident(name) = subject {
-                    scopes.lookup(name).expect("match subject not in scope")
+                    if let Some(slot) = scopes.lookup(name) {
+                        slot
+                    } else {
+                        // A 定数 subject: emit_expr's Ident arm loads it via
+                        // LoadGlobal, then stash it in a synthetic local so
+                        // each arm can reload it, same as the generic fallback.
+                        self.emit_expr(subject, instrs, scopes);
+                        let slot =
+                            scopes.declare(&format!("__match_subject_{}", self.synthetic_counter));
+                        self.synthetic_counter += 1;
+                        instrs.push(Instruction::StoreLocal(slot));
+                        slot
+                    }
                 } else {
                     self.emit_expr(subject, instrs, scopes);
                     let slot =
@@ -661,9 +710,12 @@ impl Compiler {
             }
             Expr::Ident(name) => {
                 // if the ident names a local variable, load it.
+                // Else if it names a top-level 定数, load the global slot.
                 // If it names a known function (used as a value), emit LoadFn.
                 if let Some(slot) = scopes.lookup(name) {
                     instrs.push(Instruction::LoadLocal(slot));
+                } else if let Some(&slot) = self.global_index.get(name.as_str()) {
+                    instrs.push(Instruction::LoadGlobal(slot));
                 } else if let Some(&fn_idx) = self.fn_index.get(name.as_str()) {
                     let arity = self.chunks[fn_idx as usize].param_count;
                     instrs.push(Instruction::LoadFn {
@@ -672,7 +724,7 @@ impl Compiler {
                     });
                 } else {
                     panic!(
-                        "declared name must resolve to a slot or function (guaranteed by typechecker): {}",
+                        "declared name must resolve to a slot, global, or function (guaranteed by typechecker): {}",
                         name
                     );
                 }

@@ -4,6 +4,10 @@
 pub enum RuntimeError {
     StackUnderflow,
     UninitializedLocal(u16),
+    // A 定数 global was read before its top-level initializer ran (only
+    // reachable if a function is called too early from top-level code,
+    // before the 定数's own StoreGlobal instruction has executed).
+    UninitializedGlobal(u16),
     DivisionByZero,
     TypeMismatch,
     InvalidConversion(String),
@@ -31,6 +35,11 @@ impl std::fmt::Display for RuntimeError {
             RuntimeError::UninitializedLocal(slot) => write!(
                 f,
                 "変数（スロット {}）が初期化される前に使用されました。",
+                slot
+            ),
+            RuntimeError::UninitializedGlobal(slot) => write!(
+                f,
+                "定数（スロット {}）が初期化される前に使用されました。",
                 slot
             ),
             RuntimeError::DivisionByZero => write!(

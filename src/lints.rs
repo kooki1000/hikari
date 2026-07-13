@@ -59,6 +59,7 @@ fn global_lints(stmts: &[Stmt], warnings: &mut Vec<Warning>) {
     let mut called_fns: HashSet<String> = HashSet::new();
     let mut imported_modules: Vec<(String, Span)> = Vec::new();
     let mut used_builtins: HashSet<String> = HashSet::new();
+    let mut declared_consts: Vec<(String, Span)> = Vec::new();
 
     for stmt in stmts {
         collect_declared(stmt, &mut declared_fns);
@@ -67,6 +68,27 @@ fn global_lints(stmts: &[Stmt], warnings: &mut Vec<Warning>) {
             && STDLIB_MODULES.contains(&name.as_str())
         {
             imported_modules.push((name.clone(), *span));
+        }
+        if let Stmt::VarDecl {
+            name,
+            span,
+            is_const: true,
+            ..
+        } = stmt
+        {
+            declared_consts.push((name.clone(), *span));
+        }
+    }
+
+    // Unused constants: like unused functions, 定数 may be referenced from a
+    // function body declared earlier in the file, so usage is checked across
+    // the whole program rather than in the scope-local pass in `Linter::stmt`.
+    for (name, span) in &declared_consts {
+        if !called_fns.contains(name.as_str()) {
+            warnings.push(Warning {
+                span: *span,
+                message: format!("未使用の変数「{}」です。", name),
+            });
         }
     }
 
@@ -253,8 +275,13 @@ fn collect_called_expr(expr: &Expr, called: &mut HashSet<String>, builtins: &mut
             }
         }
         Expr::Question(inner, _) => collect_called_expr(inner, called, builtins),
-        Expr::Ident(_)
-        | Expr::LitInt(_)
+        // A bare identifier reference counts as a "use" too — this matters for
+        // 定数, which may be read without ever being called, and for function
+        // values passed around without being invoked directly.
+        Expr::Ident(name) => {
+            called.insert(name.clone());
+        }
+        Expr::LitInt(_)
         | Expr::LitFloat(_)
         | Expr::LitString(_)
         | Expr::LitBool(_)
@@ -342,10 +369,18 @@ impl Linter {
     fn stmt(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::VarDecl {
-                name, value, span, ..
+                name,
+                value,
+                span,
+                is_const,
+                ..
             } => {
                 self.expr(value);
-                self.declare(name, *span, false);
+                // Top-level 定数 are checked for use by the whole-program
+                // `global_lints` pass instead (they may be referenced from a
+                // function body declared earlier in the file, i.e. before this
+                // scope-local pass has seen the declaration).
+                self.declare(name, *span, *is_const);
             }
             // Reassignment is a write, not a read, so it does not count as use.
             Stmt::Assign { value, .. } => self.expr(value),

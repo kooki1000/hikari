@@ -39,6 +39,7 @@ pub enum TokenKind {
     KwOption,   // 省略可
     KwAs,       // として  (aliased import: 取り込む 「…」 として エイリアス)
     KwPub,      // 公開    (export marker: 公開 関数 …)
+    KwConst,    // 定数    (top-level read-only global: 定数 型 名前 ＝ 式；)
 
     Pipe,     // ｜ (U+FF5C full-width vertical bar) — lambda parameter delimiter
     Question, // ？ (U+FF1F full-width question mark) — postfix result-propagation
@@ -280,6 +281,7 @@ impl Lexer {
             "省略可" => TokenKind::KwOption,
             "として" => TokenKind::KwAs,
             "公開" => TokenKind::KwPub,
+            "定数" => TokenKind::KwConst,
             "真" => TokenKind::LitTrue,
             "偽" => TokenKind::LitFalse,
             other => TokenKind::Ident(other.to_string()),
