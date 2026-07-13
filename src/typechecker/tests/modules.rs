@@ -148,3 +148,89 @@ fn test_private_fn_call_from_within_module_is_allowed() {
         res
     );
 }
+
+// ── 27d: 定数 across module imports ─────────────────────────────────────────
+
+#[test]
+fn test_aliased_import_const_is_readable_via_qualified_name() {
+    let dir = std::env::temp_dir();
+    let path = dir.join(format!("tc_const_alias_{}.hkr", std::process::id()));
+    std::fs::write(&path, "定数 整数 上限 ＝ １００；").unwrap();
+
+    let src = format!(
+        "取り込む 「{}」 として 定；整数 ｘ ＝ 定。上限；",
+        path.file_name().unwrap().to_str().unwrap()
+    );
+    let res = typecheck_with_imports(&src, &dir);
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        res.is_ok(),
+        "aliased const import should type-check: {:?}",
+        res
+    );
+}
+
+#[test]
+fn test_unaliased_import_const_is_readable_unqualified() {
+    let dir = std::env::temp_dir();
+    let path = dir.join(format!("tc_const_flat_{}.hkr", std::process::id()));
+    std::fs::write(&path, "定数 整数 上限 ＝ １００；").unwrap();
+
+    let src = format!(
+        "取り込む 「{}」；整数 ｘ ＝ 上限；",
+        path.file_name().unwrap().to_str().unwrap()
+    );
+    let res = typecheck_with_imports(&src, &dir);
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        res.is_ok(),
+        "flat const import should type-check: {:?}",
+        res
+    );
+}
+
+#[test]
+fn test_imported_const_referencing_another_local_const_resolves() {
+    let dir = std::env::temp_dir();
+    let path = dir.join(format!("tc_const_crossref_{}.hkr", std::process::id()));
+    std::fs::write(
+        &path,
+        "定数 整数 上限 ＝ １００；定数 整数 倍上限 ＝ 上限 ＊ ２；",
+    )
+    .unwrap();
+
+    let src = format!(
+        "取り込む 「{}」 として 定；整数 ｘ ＝ 定。倍上限；",
+        path.file_name().unwrap().to_str().unwrap()
+    );
+    let res = typecheck_with_imports(&src, &dir);
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        res.is_ok(),
+        "const-referencing-const within an imported module should resolve: {:?}",
+        res
+    );
+}
+
+#[test]
+fn test_imported_public_fn_reading_local_const_resolves() {
+    let dir = std::env::temp_dir();
+    let path = dir.join(format!("tc_const_fn_{}.hkr", std::process::id()));
+    std::fs::write(
+        &path,
+        "定数 整数 上限 ＝ １００；公開 関数 取得（）ー＞整数｛ 返す 上限； ｝",
+    )
+    .unwrap();
+
+    let src = format!(
+        "取り込む 「{}」 として 定；整数 ｘ ＝ 定。取得（）；",
+        path.file_name().unwrap().to_str().unwrap()
+    );
+    let res = typecheck_with_imports(&src, &dir);
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        res.is_ok(),
+        "public fn reading a same-module const should resolve: {:?}",
+        res
+    );
+}

@@ -65,7 +65,7 @@ pub fn resolve_imports(
                         out.push(stmt);
                     }
                 } else {
-                    // Flat import (legacy): splice FnDecls/types/imports as-is.
+                    // Flat import (legacy): splice FnDecls/types/imports/consts as-is.
                     for resolved_stmt in resolved {
                         if matches!(
                             resolved_stmt,
@@ -73,7 +73,8 @@ pub fn resolve_imports(
                                 | Stmt::Import { .. }
                                 | Stmt::TypeDecl { .. }
                                 | Stmt::EnumDecl { .. }
-                        ) {
+                        ) || matches!(resolved_stmt, Stmt::VarDecl { is_const: true, .. })
+                        {
                             out.push(resolved_stmt);
                         }
                     }
@@ -141,6 +142,21 @@ fn mangle_module(stmts: Vec<Stmt>, alias: &str) -> Vec<Stmt> {
         })
         .collect();
 
+    // 定数 are exported like functions/types: a module-private const referenced
+    // from another const's initializer or a function body must resolve to the
+    // same mangled name once spliced into the importer's program.
+    let local_consts: HashSet<String> = stmts
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::VarDecl {
+                name,
+                is_const: true,
+                ..
+            } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+
     stmts
         .into_iter()
         .filter_map(|stmt| match stmt {
@@ -154,7 +170,8 @@ fn mangle_module(stmts: Vec<Stmt>, alias: &str) -> Vec<Stmt> {
                 span,
             } => {
                 let mangled_name = format!("{}。{}", alias, name);
-                let mangled_body = mangle_stmts(body, alias, &local_fns, &local_types);
+                let mangled_body =
+                    mangle_stmts(body, alias, &local_fns, &local_types, &local_consts);
                 Some(Stmt::FnDecl {
                     name: mangled_name,
                     type_params,
@@ -191,6 +208,20 @@ fn mangle_module(stmts: Vec<Stmt>, alias: &str) -> Vec<Stmt> {
             }),
             // Stdlib imports needed by the library file pass through (no prefix).
             Stmt::Import { .. } => Some(stmt),
+            // 定数 are exported the same way as functions/types.
+            Stmt::VarDecl {
+                ty,
+                name,
+                value,
+                is_const: true,
+                span,
+            } => Some(Stmt::VarDecl {
+                ty,
+                name: format!("{}。{}", alias, name),
+                value: mangle_expr(value, alias, &local_fns, &local_types, &local_consts),
+                is_const: true,
+                span,
+            }),
             // Top-level executable code in a library file is silently dropped.
             _ => None,
         })
@@ -202,10 +233,11 @@ fn mangle_stmts(
     alias: &str,
     local_fns: &HashSet<String>,
     local_types: &HashSet<String>,
+    local_consts: &HashSet<String>,
 ) -> Vec<Stmt> {
     stmts
         .into_iter()
-        .map(|s| mangle_stmt(s, alias, local_fns, local_types))
+        .map(|s| mangle_stmt(s, alias, local_fns, local_types, local_consts))
         .collect()
 }
 
@@ -214,26 +246,29 @@ fn mangle_stmt(
     alias: &str,
     local_fns: &HashSet<String>,
     local_types: &HashSet<String>,
+    local_consts: &HashSet<String>,
 ) -> Stmt {
     match stmt {
         Stmt::Return(expr, span) => Stmt::Return(
-            expr.map(|e| mangle_expr(e, alias, local_fns, local_types)),
+            expr.map(|e| mangle_expr(e, alias, local_fns, local_types, local_consts)),
             span,
         ),
         Stmt::VarDecl {
             ty,
             name,
             value,
+            is_const,
             span,
         } => Stmt::VarDecl {
             ty,
             name,
-            value: mangle_expr(value, alias, local_fns, local_types),
+            value: mangle_expr(value, alias, local_fns, local_types, local_consts),
+            is_const,
             span,
         },
         Stmt::Assign { name, value, span } => Stmt::Assign {
             name,
-            value: mangle_expr(value, alias, local_fns, local_types),
+            value: mangle_expr(value, alias, local_fns, local_types, local_consts),
             span,
         },
         Stmt::IndexAssign {
@@ -243,8 +278,8 @@ fn mangle_stmt(
             span,
         } => Stmt::IndexAssign {
             name,
-            index: mangle_expr(index, alias, local_fns, local_types),
-            value: mangle_expr(value, alias, local_fns, local_types),
+            index: mangle_expr(index, alias, local_fns, local_types, local_consts),
+            value: mangle_expr(value, alias, local_fns, local_types, local_consts),
             span,
         },
         Stmt::FieldAssign {
@@ -253,9 +288,9 @@ fn mangle_stmt(
             value,
             span,
         } => Stmt::FieldAssign {
-            record: mangle_expr(record, alias, local_fns, local_types),
+            record: mangle_expr(record, alias, local_fns, local_types, local_consts),
             field,
-            value: mangle_expr(value, alias, local_fns, local_types),
+            value: mangle_expr(value, alias, local_fns, local_types, local_consts),
             span,
         },
         Stmt::If {
@@ -264,9 +299,10 @@ fn mangle_stmt(
             else_body,
             span,
         } => Stmt::If {
-            condition: mangle_expr(condition, alias, local_fns, local_types),
-            then_body: mangle_stmts(then_body, alias, local_fns, local_types),
-            else_body: else_body.map(|b| mangle_stmts(b, alias, local_fns, local_types)),
+            condition: mangle_expr(condition, alias, local_fns, local_types, local_consts),
+            then_body: mangle_stmts(then_body, alias, local_fns, local_types, local_consts),
+            else_body: else_body
+                .map(|b| mangle_stmts(b, alias, local_fns, local_types, local_consts)),
             span,
         },
         Stmt::While {
@@ -274,8 +310,8 @@ fn mangle_stmt(
             body,
             span,
         } => Stmt::While {
-            condition: mangle_expr(condition, alias, local_fns, local_types),
-            body: mangle_stmts(body, alias, local_fns, local_types),
+            condition: mangle_expr(condition, alias, local_fns, local_types, local_consts),
+            body: mangle_stmts(body, alias, local_fns, local_types, local_consts),
             span,
         },
         Stmt::ForRange {
@@ -286,9 +322,9 @@ fn mangle_stmt(
             span,
         } => Stmt::ForRange {
             var,
-            from: mangle_expr(from, alias, local_fns, local_types),
-            to: mangle_expr(to, alias, local_fns, local_types),
-            body: mangle_stmts(body, alias, local_fns, local_types),
+            from: mangle_expr(from, alias, local_fns, local_types, local_consts),
+            to: mangle_expr(to, alias, local_fns, local_types, local_consts),
+            body: mangle_stmts(body, alias, local_fns, local_types, local_consts),
             span,
         },
         Stmt::ForEach {
@@ -298,8 +334,8 @@ fn mangle_stmt(
             span,
         } => Stmt::ForEach {
             var,
-            array: mangle_expr(array, alias, local_fns, local_types),
-            body: mangle_stmts(body, alias, local_fns, local_types),
+            array: mangle_expr(array, alias, local_fns, local_types, local_consts),
+            body: mangle_stmts(body, alias, local_fns, local_types, local_consts),
             span,
         },
         Stmt::TryCatch {
@@ -308,9 +344,9 @@ fn mangle_stmt(
             catch_body,
             span,
         } => Stmt::TryCatch {
-            try_body: mangle_stmts(try_body, alias, local_fns, local_types),
+            try_body: mangle_stmts(try_body, alias, local_fns, local_types, local_consts),
             error_var,
-            catch_body: mangle_stmts(catch_body, alias, local_fns, local_types),
+            catch_body: mangle_stmts(catch_body, alias, local_fns, local_types, local_consts),
             span,
         },
         Stmt::FnDecl {
@@ -328,7 +364,7 @@ fn mangle_stmt(
                 type_params,
                 params,
                 return_ty,
-                body: mangle_stmts(body, alias, local_fns, local_types),
+                body: mangle_stmts(body, alias, local_fns, local_types, local_consts),
                 is_public,
                 span,
             }
@@ -338,24 +374,25 @@ fn mangle_stmt(
             arms,
             span,
         } => Stmt::Match {
-            subject: mangle_expr(subject, alias, local_fns, local_types),
+            subject: mangle_expr(subject, alias, local_fns, local_types, local_consts),
             arms: arms
                 .into_iter()
                 .map(|arm| crate::parser::MatchArm {
                     variant: arm.variant,
                     binders: arm.binders,
-                    body: mangle_stmts(arm.body, alias, local_fns, local_types),
+                    body: mangle_stmts(arm.body, alias, local_fns, local_types, local_consts),
                 })
                 .collect(),
             span,
         },
-        Stmt::Expr(expr, span) => {
-            Stmt::Expr(mangle_expr(expr, alias, local_fns, local_types), span)
-        }
+        Stmt::Expr(expr, span) => Stmt::Expr(
+            mangle_expr(expr, alias, local_fns, local_types, local_consts),
+            span,
+        ),
         Stmt::Print(exprs, span) => Stmt::Print(
             exprs
                 .into_iter()
-                .map(|e| mangle_expr(e, alias, local_fns, local_types))
+                .map(|e| mangle_expr(e, alias, local_fns, local_types, local_consts))
                 .collect(),
             span,
         ),
@@ -373,6 +410,7 @@ fn mangle_expr(
     alias: &str,
     local_fns: &HashSet<String>,
     local_types: &HashSet<String>,
+    local_consts: &HashSet<String>,
 ) -> Expr {
     match expr {
         Expr::Call { name, args, span } => {
@@ -385,7 +423,7 @@ fn mangle_expr(
                 name: mangled_name,
                 args: args
                     .into_iter()
-                    .map(|a| mangle_expr(a, alias, local_fns, local_types))
+                    .map(|a| mangle_expr(a, alias, local_fns, local_types, local_consts))
                     .collect(),
                 span,
             }
@@ -400,44 +438,87 @@ fn mangle_expr(
                 type_name: mangled_type,
                 fields: fields
                     .into_iter()
-                    .map(|(k, v)| (k, mangle_expr(v, alias, local_fns, local_types)))
+                    .map(|(k, v)| {
+                        (
+                            k,
+                            mangle_expr(v, alias, local_fns, local_types, local_consts),
+                        )
+                    })
                     .collect(),
             }
         }
         Expr::BinOp { op, lhs, rhs } => Expr::BinOp {
             op,
-            lhs: Box::new(mangle_expr(*lhs, alias, local_fns, local_types)),
-            rhs: Box::new(mangle_expr(*rhs, alias, local_fns, local_types)),
+            lhs: Box::new(mangle_expr(
+                *lhs,
+                alias,
+                local_fns,
+                local_types,
+                local_consts,
+            )),
+            rhs: Box::new(mangle_expr(
+                *rhs,
+                alias,
+                local_fns,
+                local_types,
+                local_consts,
+            )),
         },
-        Expr::UnaryMinus(inner) => {
-            Expr::UnaryMinus(Box::new(mangle_expr(*inner, alias, local_fns, local_types)))
-        }
-        Expr::UnaryNot(inner) => {
-            Expr::UnaryNot(Box::new(mangle_expr(*inner, alias, local_fns, local_types)))
-        }
+        Expr::UnaryMinus(inner) => Expr::UnaryMinus(Box::new(mangle_expr(
+            *inner,
+            alias,
+            local_fns,
+            local_types,
+            local_consts,
+        ))),
+        Expr::UnaryNot(inner) => Expr::UnaryNot(Box::new(mangle_expr(
+            *inner,
+            alias,
+            local_fns,
+            local_types,
+            local_consts,
+        ))),
         Expr::Array(elems) => Expr::Array(
             elems
                 .into_iter()
-                .map(|e| mangle_expr(e, alias, local_fns, local_types))
+                .map(|e| mangle_expr(e, alias, local_fns, local_types, local_consts))
                 .collect(),
         ),
         Expr::Index { array, index } => Expr::Index {
-            array: Box::new(mangle_expr(*array, alias, local_fns, local_types)),
-            index: Box::new(mangle_expr(*index, alias, local_fns, local_types)),
+            array: Box::new(mangle_expr(
+                *array,
+                alias,
+                local_fns,
+                local_types,
+                local_consts,
+            )),
+            index: Box::new(mangle_expr(
+                *index,
+                alias,
+                local_fns,
+                local_types,
+                local_consts,
+            )),
         },
         Expr::MapLit(pairs) => Expr::MapLit(
             pairs
                 .into_iter()
                 .map(|(k, v)| {
                     (
-                        mangle_expr(k, alias, local_fns, local_types),
-                        mangle_expr(v, alias, local_fns, local_types),
+                        mangle_expr(k, alias, local_fns, local_types, local_consts),
+                        mangle_expr(v, alias, local_fns, local_types, local_consts),
                     )
                 })
                 .collect(),
         ),
         Expr::FieldAccess { record, field } => Expr::FieldAccess {
-            record: Box::new(mangle_expr(*record, alias, local_fns, local_types)),
+            record: Box::new(mangle_expr(
+                *record,
+                alias,
+                local_fns,
+                local_types,
+                local_consts,
+            )),
             field,
         },
         Expr::Lambda {
@@ -447,18 +528,32 @@ fn mangle_expr(
         } => Expr::Lambda {
             params,
             return_ty,
-            body: mangle_stmts(body, alias, local_fns, local_types),
+            body: mangle_stmts(body, alias, local_fns, local_types, local_consts),
         },
         Expr::Question(inner, span) => Expr::Question(
-            Box::new(mangle_expr(*inner, alias, local_fns, local_types)),
+            Box::new(mangle_expr(
+                *inner,
+                alias,
+                local_fns,
+                local_types,
+                local_consts,
+            )),
             span,
         ),
+        // A bare identifier referencing a module-local 定数 must follow it to
+        // the same mangled name; anything else (a local var/param) is left as-is.
+        Expr::Ident(name) => {
+            if local_consts.contains(&name) {
+                Expr::Ident(format!("{}。{}", alias, name))
+            } else {
+                Expr::Ident(name)
+            }
+        }
         // Atoms (no sub-expressions to mangle).
         leaf @ (Expr::LitInt(_)
         | Expr::LitFloat(_)
         | Expr::LitString(_)
         | Expr::LitBool(_)
-        | Expr::Ident(_)
         | Expr::NewArray(_)) => leaf,
     }
 }
@@ -762,5 +857,103 @@ mod tests {
 
         std::fs::remove_file(&module_path).unwrap();
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    // ── 27d: 定数 across module imports ─────────────────────────────────────────
+
+    #[test]
+    fn test_flat_import_splices_const_unmangled() {
+        let dir = std::env::temp_dir();
+        let module_path = dir.join(format!("hikari_test_const_flat_{}.hkr", std::process::id()));
+        std::fs::write(&module_path, "定数 整数 上限 ＝ １００；").unwrap();
+
+        let src = format!(
+            "取り込む 「{}」；",
+            module_path.file_name().unwrap().to_str().unwrap()
+        );
+        let stmts = parse(&src);
+        let mut visited = HashSet::new();
+        let resolved = resolve_imports(stmts, &dir, &mut visited).unwrap();
+
+        assert!(
+            resolved.iter().any(|s| matches!(
+                s,
+                Stmt::VarDecl { name, is_const: true, .. } if name == "上限"
+            )),
+            "flat import should splice the const in unmangled: {:?}",
+            resolved
+        );
+
+        std::fs::remove_file(&module_path).unwrap();
+    }
+
+    #[test]
+    fn test_aliased_import_mangles_const_name() {
+        let dir = std::env::temp_dir();
+        let module_path = dir.join(format!(
+            "hikari_test_const_alias_{}.hkr",
+            std::process::id()
+        ));
+        std::fs::write(&module_path, "定数 整数 上限 ＝ １００；").unwrap();
+
+        let src = format!(
+            "取り込む 「{}」 として 定；",
+            module_path.file_name().unwrap().to_str().unwrap()
+        );
+        let stmts = parse(&src);
+        let mut visited = HashSet::new();
+        let resolved = resolve_imports(stmts, &dir, &mut visited).unwrap();
+
+        assert!(
+            resolved.iter().any(|s| matches!(
+                s,
+                Stmt::VarDecl { name, is_const: true, .. } if name == "定。上限"
+            )),
+            "aliased import should mangle the const name to alias。name: {:?}",
+            resolved
+        );
+
+        std::fs::remove_file(&module_path).unwrap();
+    }
+
+    #[test]
+    fn test_aliased_import_mangles_const_cross_reference() {
+        // A const referencing another const in the same module must have that
+        // reference mangled too, so it resolves once spliced into the caller.
+        let dir = std::env::temp_dir();
+        let module_path = dir.join(format!(
+            "hikari_test_const_crossref_{}.hkr",
+            std::process::id()
+        ));
+        std::fs::write(
+            &module_path,
+            "定数 整数 上限 ＝ １００；定数 整数 倍上限 ＝ 上限 ＊ ２；",
+        )
+        .unwrap();
+
+        let src = format!(
+            "取り込む 「{}」 として 定；",
+            module_path.file_name().unwrap().to_str().unwrap()
+        );
+        let stmts = parse(&src);
+        let mut visited = HashSet::new();
+        let resolved = resolve_imports(stmts, &dir, &mut visited).unwrap();
+
+        let doubled = resolved.iter().find(
+            |s| matches!(s, Stmt::VarDecl { name, is_const: true, .. } if name == "定。倍上限"),
+        );
+        assert!(
+            matches!(
+                doubled,
+                Some(Stmt::VarDecl {
+                    value: Expr::BinOp { lhs, .. },
+                    ..
+                }) if matches!(lhs.as_ref(), Expr::Ident(n) if n == "定。上限")
+            ),
+            "cross-referenced const's Ident must be mangled too: {:?}",
+            doubled
+        );
+
+        std::fs::remove_file(&module_path).unwrap();
     }
 }

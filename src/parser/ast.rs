@@ -91,6 +91,10 @@ pub enum Stmt {
         ty: HikariType,
         name: String,
         value: Expr,
+        // 定数 marks a top-level, read-only global (visible inside function
+        // bodies, unlike an ordinary top-level local). Always false for a
+        // plain var-decl, including ones nested inside blocks/functions.
+        is_const: bool,
         span: Span,
     },
     FnDecl {

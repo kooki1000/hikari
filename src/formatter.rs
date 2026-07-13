@@ -131,11 +131,16 @@ fn format_stmt(stmt: &Stmt, level: usize, out: &mut String) {
             }
         }
         Stmt::VarDecl {
-            ty, name, value, ..
+            ty,
+            name,
+            value,
+            is_const,
+            ..
         } => {
             out.push_str(&format!(
-                "{}{} {} ＝ {}；\n",
+                "{}{}{} {} ＝ {}；\n",
                 ind,
+                if *is_const { "定数 " } else { "" },
                 format_type(ty),
                 name,
                 format_expr(value)
@@ -569,6 +574,14 @@ mod tests {
     fn test_format_var_decl() {
         let out = round_trip("整数 ｘ ＝ ４２；");
         assert!(out.contains("整数 ｘ ＝ ４２；"), "got: {:?}", out);
+    }
+
+    #[test]
+    fn test_format_const_decl_keeps_keyword() {
+        // The 定数 keyword must round-trip — dropping it would silently turn
+        // a top-level constant into a plain local on reformat.
+        let out = round_trip("定数 整数 上限 ＝ １００；");
+        assert!(out.contains("定数 整数 上限 ＝ １００；"), "got: {:?}", out);
     }
 
     #[test]

@@ -27,6 +27,10 @@ pub struct Vm {
     error_trace: Vec<(Option<Rc<str>>, Option<Span>)>,
     // CLI arguments passed to the running program, returned by the 引数 builtin.
     program_args: Vec<String>,
+    // 定数 storage, shared across every frame (unlike Frame::locals). Slot
+    // indices are assigned by the compiler; grows on demand like a frame's
+    // locals vector, so there's no fixed ceiling.
+    globals: Vec<Option<Value>>,
 }
 
 enum StepResult {
@@ -59,6 +63,7 @@ impl Vm {
             error_span: None,
             error_trace: Vec::new(),
             program_args: Vec::new(),
+            globals: Vec::new(),
         }
     }
 
@@ -84,6 +89,7 @@ impl Vm {
             error_span: None,
             error_trace: Vec::new(),
             program_args: Vec::new(),
+            globals: Vec::new(),
         }
     }
 
@@ -146,6 +152,23 @@ impl Vm {
             Instruction::StoreLocal(slot) => {
                 let val = self.stack.pop().ok_or(RuntimeError::StackUnderflow)?;
                 self.frames.last_mut().unwrap().set_local(slot, val);
+            }
+            Instruction::LoadGlobal(slot) => {
+                let val = self
+                    .globals
+                    .get(slot as usize)
+                    .cloned()
+                    .flatten()
+                    .ok_or(RuntimeError::UninitializedGlobal(slot))?;
+                self.stack.push(val);
+            }
+            Instruction::StoreGlobal(slot) => {
+                let val = self.stack.pop().ok_or(RuntimeError::StackUnderflow)?;
+                let idx = slot as usize;
+                if idx >= self.globals.len() {
+                    self.globals.resize(idx + 1, None);
+                }
+                self.globals[idx] = Some(val);
             }
             Instruction::Add => {
                 let (l, r) = self.pop2()?;

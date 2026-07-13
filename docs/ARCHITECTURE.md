@@ -131,12 +131,15 @@ lowering). Runtime/diagnostic granularity is therefore still statement-level.
 - Any other name is treated as a **relative `.hkr` path**: the file is read,
   lexed, parsed, and recursively resolved. Cycles are deduplicated via a
   `visited` set of canonical paths (not an error).
-- An imported file's top-level `関数`, `取り込む`, `型`, and `構造` are spliced
-  in (so a library file is self-contained — its own stdlib imports and type
-  declarations come along). A **flat** `取り込む 「lib.hkr」；` merges names as-is;
-  a **namespaced** `取り込む 「lib.hkr」 として エイリアス；` mangles every name to
-  `エイリアス。name` (see [`mangle_module`](../src/modules.rs:119)), and `公開`
-  marks which functions are callable across the module boundary.
+- An imported file's top-level `関数`, `取り込む`, `型`, `構造`, and `定数` are
+  spliced in (so a library file is self-contained — its own stdlib imports and
+  type declarations come along). A **flat** `取り込む 「lib.hkr」；` merges names
+  as-is; a **namespaced** `取り込む 「lib.hkr」 として エイリアス；` mangles every
+  name to `エイリアス。name` (see [`mangle_module`](../src/modules.rs:119)), and
+  `公開` marks which functions are callable across the module boundary. A
+  `定数`'s initializer expression is walked too (`local_consts`, threaded
+  alongside `local_fns`/`local_types`), so one module-local `定数` referencing
+  another still resolves after mangling.
 
 Imports are resolved at the top level only (not inside `もし`/`関数`/etc.).
 
@@ -150,6 +153,17 @@ function signatures (`fns`), declared `records`/`enums`, a `variant_owner` index
 (variant name → enum, variants are globally unique), the set of
 `imported_modules`, the `current_return_ty`, and a `loop_depth` counter for
 break/continue validation.
+
+Named `関数` bodies get a completely fresh scope stack (`self.scopes = vec![
+HashMap::new()]`) — they cannot see outer/global locals, only their own params
+and locals. `global_consts` (populated by `pre_register_top_level`, mirroring
+`fns`/`records`/`enums`) is the one deliberate, read-only hole punched through
+that isolation: `Expr::Ident` falls back to it after `lookup_var` misses, so a
+top-level `定数` (unlike an ordinary top-level local) is visible from any
+function body regardless of declaration order. `Stmt::Assign` rejects writes
+to a name found only in `global_consts` (`TypeError::AssignToConst`);
+`Stmt::IndexAssign` does *not* — mutating the contents an array/map/record
+`定数` refers to is allowed, only rebinding the `定数` itself is not.
 
 Layout:
 
@@ -244,9 +258,19 @@ O(depth × body size)). `chunks[0]` is always the top-level script.
 
 The [`Compiler`](../src/compiler/codegen.rs:19) compiles in two passes:
 
-1. **Register function names** so forward calls resolve (reserve a chunk slot
-   per `関数`).
-2. **Compile bodies and the top-level script** into instructions.
+1. **Register function names and top-level `定数` names** so forward
+   references resolve regardless of declaration order (reserve a chunk slot
+   per `関数` in `fn_index`; reserve a global slot per `定数` in
+   `global_index`).
+2. **Compile bodies and the top-level script** into instructions. A `定数`'s
+   initializer is compiled at its `Stmt::VarDecl` site and stored with
+   `StoreGlobal`; every read (`Expr::Ident`, and the base of an
+   `Stmt::IndexAssign`/`照合` subject that isn't a local) falls back to
+   `LoadGlobal` when `scopes.lookup` misses. This mirrors `fn_index`'s
+   forward-reference story but targets a separate slot space
+   (`Vm.globals: Vec<Option<Value>>`, grown on demand like a frame's locals)
+   rather than a function-local frame, since `定数` must outlive any single
+   call frame and be visible from every isolated function body.
 
 Slot allocation is in [`Scopes`](../src/compiler/codegen.rs:63): `next_slot`
 advances as bindings are declared, and a `watermarks` stack saved on `enter` /

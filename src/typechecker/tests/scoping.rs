@@ -172,3 +172,72 @@ fn test_typecheck_lambda_local_does_not_leak_to_enclosing_scope() {
     let err = TypeChecker::new().check(&ast).unwrap_err();
     assert!(matches!(err, TypeError::UndeclaredVariable(n, _) if n == "内"));
 }
+
+// ── 27d: 定数 (top-level constants) ─────────────────────────────────────────
+
+#[test]
+fn test_typecheck_const_visible_inside_function_body() {
+    // Unlike a plain top-level local, a 定数 punches through the isolated
+    // function-body scope.
+    let src = "定数 整数 上限 ＝ １００；関数 倍（）ー＞ 整数 ｛ 返す 上限 ＊ ２； ｝";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_const_forward_reference_from_earlier_function() {
+    // Functions are pre-registered before bodies are checked, so a function
+    // declared before its 定数 can still reference it.
+    let src = "関数 倍（）ー＞ 整数 ｛ 返す 上限 ＊ ２； ｝定数 整数 上限 ＝ １００；";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_const_reassignment_rejected() {
+    let src = "定数 整数 上限 ＝ １００；上限 ＝ ５０；";
+    let ast = parse(src);
+    let err = TypeChecker::new().check(&ast).unwrap_err();
+    assert!(matches!(err, TypeError::AssignToConst { name, .. } if name == "上限"));
+}
+
+#[test]
+fn test_typecheck_const_inside_function_body_rejected() {
+    let src = "関数 主（）ー＞ 整数 ｛ 定数 整数 ｘ ＝ １； 返す ｘ； ｝";
+    let ast = parse(src);
+    let err = TypeChecker::new().check(&ast).unwrap_err();
+    assert!(matches!(err, TypeError::ConstDeclNotAtTopLevel { name, .. } if name == "ｘ"));
+}
+
+#[test]
+fn test_typecheck_const_inside_if_block_rejected() {
+    let src = "もし 真 ならば ｛ 定数 整数 ｘ ＝ １； ｝";
+    let ast = parse(src);
+    let err = TypeChecker::new().check(&ast).unwrap_err();
+    assert!(matches!(err, TypeError::ConstDeclNotAtTopLevel { name, .. } if name == "ｘ"));
+}
+
+#[test]
+fn test_typecheck_local_param_shadows_const_of_same_name() {
+    // A function parameter with the same name as a 定数 shadows it — the
+    // parameter must be usable as an ordinary (reassignable) local.
+    let src = "定数 整数 ｘ ＝ １；関数 更新（整数 ｘ）ー＞ 整数 ｛ ｘ ＝ ｘ ＋ １； 返す ｘ； ｝";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_index_assign_mutates_const_array_contents() {
+    // Rebinding 上限 is rejected, but mutating the contents an array 定数
+    // refers to is not — arrays have reference semantics.
+    let src = "定数 整数列 リスト ＝ 【１、２】；関数 更新（）ー＞ 無 ｛ リスト【０】 ＝ ９； ｝";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}
+
+#[test]
+fn test_typecheck_match_on_const_subject() {
+    let src = "構造 色 ｛ 赤（）、青（） ｝定数 色 現在 ＝ 赤（）；関数 説明（）ー＞ 文字列 ｛ 照合 現在 ｛ 赤（） ならば ｛ 返す 「赤」； ｝青（） ならば ｛ 返す 「青」； ｝ ｝ ｝";
+    let ast = parse(src);
+    assert!(TypeChecker::new().check(&ast).is_ok());
+}

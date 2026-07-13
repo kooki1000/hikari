@@ -11,6 +11,10 @@ pub enum Instruction {
     LoadConst(u16),  // push constants[idx] onto the stack
     LoadLocal(u16),  // push locals[slot] onto the stack
     StoreLocal(u16), // pop stack top → locals[slot]
+    // 定数 globals, shared across every frame (unlike locals). Slot indices
+    // are assigned by the compiler's pre-pass, one per top-level 定数.
+    LoadGlobal(u16),  // push globals[slot] onto the stack
+    StoreGlobal(u16), // pop stack top → globals[slot]
     Add,
     Sub,
     Mul,

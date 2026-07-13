@@ -330,6 +330,24 @@ Every `｛ ... ｝` block (`もし`/`違えば`, `間`, `繰り返す`, `各`, f
 印刷（値）；  （prints 1 — the outer 値 is untouched）
 ```
 
+### Top-Level Constants
+
+`定数 型 名前 ＝ 式；`, written only at the top level of a file (not inside a function or block), declares a read-only global that — unlike an ordinary top-level `型 名前 ＝ 式；` local — is visible from inside every function body, without needing to be passed as an argument. Declaration order doesn't matter: a function may reference a `定数` declared later in the same file.
+
+```
+定数 整数 上限 ＝ １００；
+
+関数 倍にする（整数 ｘ）ー＞ 整数 ｛
+    返す ｘ ＊ ２；      （関数 bodies can read 上限 despite being isolated from ordinary locals）
+｝
+
+印刷（倍にする（上限））；  （200）
+```
+
+Reassigning a `定数` (`上限 ＝ ５０；`) is a compile-time error. This restriction is on the binding itself, not its contents: a `定数` array/record/map can still be mutated through indexing or field assignment, same as any other reference-typed value. A local (e.g. a function parameter) with the same name as a `定数` shadows it as usual.
+
+`定数` declarations are exported from a module the same way `関数`/`型`/`構造` are — see Modules below.
+
 ### Try / Catch
 
 `試す ｛ ... ｝ 失敗 エラー ｛ ... ｝` catches a runtime error (division by zero, type mismatch, an out-of-range index, a failed `整数化`/`小数化` conversion, etc.) raised while executing the try-body instead of crashing the program. The identifier after `失敗` is bound to the error's message as a `文字列`, scoped to the catch-body only:
@@ -347,7 +365,7 @@ If the try-body completes without error, the catch-body is skipped entirely. Err
 
 ### Modules
 
-`取り込む 「name」；` imports a module. If `name` matches a recognized standard-library module (`数学`, `文字列`, `配列`, see below), it unlocks that module's builtin functions for the rest of the program — calling one before importing it is a compile-time error. Otherwise `name` is treated as a relative path to another `.hkr` file: it's parsed and only its top-level `関数` declarations are merged into the program (imports inside the imported file resolve relative to *that* file; cyclic imports are deduplicated, not an error).
+`取り込む 「name」；` imports a module. If `name` matches a recognized standard-library module (`数学`, `文字列`, `配列`, see below), it unlocks that module's builtin functions for the rest of the program — calling one before importing it is a compile-time error. Otherwise `name` is treated as a relative path to another `.hkr` file: it's parsed and its top-level `関数`/`型`/`構造`/`定数` declarations are merged into the program (imports inside the imported file resolve relative to *that* file; cyclic imports are deduplicated, not an error).
 
 ```
 取り込む 「utils.hkr」；

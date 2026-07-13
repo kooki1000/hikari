@@ -455,3 +455,29 @@ fn test_parse_empty_array_literal() {
         Stmt::VarDecl { value: Expr::Array(elems), .. } if elems.is_empty()
     ));
 }
+
+// ── 27d: 定数 (top-level constants) ─────────────────────────────────────────
+
+#[test]
+fn test_parse_const_decl_sets_is_const() {
+    let tokens = Lexer::new("定数 整数 上限 ＝ １００；").tokenize();
+    let ast = Parser::new(tokens).parse().unwrap();
+    assert!(matches!(
+        &ast[0],
+        Stmt::VarDecl { ty: HikariType::Int, name, value: Expr::LitInt(100), is_const: true, .. }
+        if name == "上限"
+    ));
+}
+
+#[test]
+fn test_parse_plain_var_decl_has_is_const_false() {
+    let tokens = Lexer::new("整数 年齢 ＝ ２０；").tokenize();
+    let ast = Parser::new(tokens).parse().unwrap();
+    assert!(matches!(
+        &ast[0],
+        Stmt::VarDecl {
+            is_const: false,
+            ..
+        }
+    ));
+}

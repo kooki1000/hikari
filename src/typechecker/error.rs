@@ -177,6 +177,17 @@ pub enum TypeError {
         got: HikariType,
         span: Span,
     },
+    // 定数 declared anywhere other than directly at the top level (inside a
+    // function body, もし／間／繰り返す／各／試す block, etc.).
+    ConstDeclNotAtTopLevel {
+        name: String,
+        span: Span,
+    },
+    // Stmt::Assign targets a name declared with 定数.
+    AssignToConst {
+        name: String,
+        span: Span,
+    },
 }
 
 #[derive(Debug, PartialEq)]
@@ -221,6 +232,8 @@ impl TypeError {
             TypeError::QuestionOutsideResultFn { span } => *span,
             TypeError::NestedFunctionNotSupported { span } => *span,
             TypeError::InvalidMapKeyType { span, .. } => *span,
+            TypeError::ConstDeclNotAtTopLevel { span, .. } => *span,
+            TypeError::AssignToConst { span, .. } => *span,
         }
     }
 }
@@ -416,6 +429,16 @@ impl std::fmt::Display for TypeError {
                 f,
                 "辞書のキーの型が不正です: 「{}」ではなく「文字列」型である必要があります。",
                 hikari_type_japanese(got)
+            ),
+            TypeError::ConstDeclNotAtTopLevel { name, .. } => write!(
+                f,
+                "定数「{}」はトップレベルでのみ宣言できます。（ヒント: 関数やブロックの中では宣言できません）",
+                name
+            ),
+            TypeError::AssignToConst { name, .. } => write!(
+                f,
+                "定数「{}」には代入できません。（ヒント: 定数は再代入できません）",
+                name
             ),
         }
     }
